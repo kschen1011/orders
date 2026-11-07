@@ -24,6 +24,33 @@ button{cursor:pointer}
 header.top{position:sticky;top:0;z-index:20;background:var(--brown);color:#fff;padding:10px 16px calc(10px);display:flex;align-items:center;gap:10px}
 header.top h1{font-size:18px;margin:0;flex:1;letter-spacing:.05em}
 header.top .me{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:999px;padding:4px 12px;font-size:14px}
+header.top .bell{position:relative;background:none;border:0;color:#fff;font-size:20px;padding:2px 6px;line-height:1}
+header.top .bell i{position:absolute;top:0;right:2px;width:10px;height:10px;border-radius:50%;background:#ff4d4d;border:2px solid var(--brown)}
+.feed .fg{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;cursor:pointer}
+.feed .fg.new{border-color:#e8913a;box-shadow:0 0 0 2px #fde3c6}
+.feed .ft{display:flex;align-items:center;gap:6px;font-weight:700;font-size:15px}
+.feed .ft .bar{width:4px;align-self:stretch;border-radius:2px}
+.feed .fd{font-size:12.5px;color:var(--muted);margin:2px 0 6px 10px}
+.feed .fl{display:flex;align-items:baseline;gap:8px;font-size:13.5px;padding:4px 0 4px 10px;border-top:1px dashed #eee5da}
+.feed .fl .who{font-weight:700;min-width:28px}
+.feed .fl .wa{flex:1}
+.feed .fl .wt{color:var(--muted);font-size:12px;white-space:nowrap}
+.feed .fl.nw .wa{color:#c26a00;font-weight:700}
+.feed .del .ttl{text-decoration:line-through;color:var(--muted)}
+.mcal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;font-size:14px}
+.mcal .w{font-size:11px;color:var(--muted)}
+.mcal button{border:1px solid transparent;background:#fff;border-radius:8px;padding:8px 0;font-size:14px}
+.mcal button.out{color:#ccc}
+.mcal button.src{border-color:var(--brown)}
+.mcal button.on{background:var(--brown);color:#fff}
+.mhd{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.mhd button{border:0;background:none;font-size:22px;color:var(--muted);padding:0 10px}
+.vseg{display:flex;margin-bottom:10px;border:1px solid var(--brown);border-radius:10px;overflow:hidden}
+.vseg button{flex:1;border:0;background:#fff;padding:8px;font-size:15px;color:var(--brown)}
+.vseg button.on{background:var(--brown);color:#fff}
+.crow{background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:8px;cursor:pointer}
+.crow .c1{display:flex;gap:8px;align-items:baseline}.crow .c1 b{font-size:16px}.crow .c1 span{color:var(--blue);font-size:14px}
+.crow .c2{font-size:13px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .demo-flag{background:#f5c542;color:#3d3229;font-size:12px;border-radius:6px;padding:2px 6px}
 .range{background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;position:sticky;top:48px;z-index:15}
 .range .row{display:flex;align-items:center;gap:6px}
@@ -363,7 +390,7 @@ async function firebaseDB(){
     async setPasscode(code){ await F.setDoc(F.doc(db, 'secret', 'pass'), { code }); },
     watch(col, cb, opts = {}){
       let q = F.collection(db, col);
-      if(opts.from) q = F.query(q, F.where('shipDate', '>=', opts.from));
+      if(opts.from != null) q = F.query(q, F.where(opts.field || 'shipDate', '>=', opts.from));
       return F.onSnapshot(q, { includeMetadataChanges: false }, s => cb(snapList(s), s.metadata.fromCache),
         e => { console.error(col, e); toast('讀取失敗：' + (e.code || e.message)); });
     },
@@ -373,6 +400,7 @@ async function firebaseDB(){
     async patch(col, id, data){ await F.updateDoc(F.doc(db, col, id), clean(data)); },
     async remove(col, id){ await F.deleteDoc(F.doc(db, col, id)); },
     async whereEq(col, field, val){ const s = await F.getDocs(F.query(F.collection(db, col), F.where(field, '==', val))); return snapList(s); },
+    async all(col){ return snapList(await F.getDocs(F.collection(db, col))); },
     async putMany(items){ // [{col,id,data}]
       for(let i = 0; i < items.length; i += 400){
         const b = F.writeBatch(db);
@@ -389,14 +417,16 @@ function demoDB(){
   const subs = [];
   const save = () => LS.set(KEY, store);
   const list = col => Object.entries(store[col] || {}).map(([id, d]) => ({ id, ...d }));
-  const emit = col => subs.filter(s => s.col === col).forEach(s => s.cb(list(col).filter(d => !s.from || (d.shipDate || '') >= s.from), false));
+  const pass = (s, d) => s.from == null || (d[s.field] ?? '') >= s.from;
+  const emit = col => subs.filter(s => s.col === col).forEach(s => s.cb(list(col).filter(d => pass(s, d)), false));
   const set = (col, id, data) => { (store[col] ||= {})[id] = clean(data); };
   return {
     async init(){},
     async isMember(){ return LS.get('hk-demo-member', false); },
     async register(code){ const ok = code === (store.secret?.pass?.code || '0000'); if(ok) LS.set('hk-demo-member', true); return ok; },
     async setPasscode(code){ set('secret', 'pass', { code }); save(); },
-    watch(col, cb, opts = {}){ const s = { col, cb, from: opts.from }; subs.push(s); setTimeout(() => s.cb(list(col).filter(d => !s.from || (d.shipDate || '') >= s.from), false)); return () => subs.splice(subs.indexOf(s), 1); },
+    watch(col, cb, opts = {}){ const s = { col, cb, from: opts.from, field: opts.field || 'shipDate' }; subs.push(s); setTimeout(() => s.cb(list(col).filter(d => pass(s, d)), false)); return () => subs.splice(subs.indexOf(s), 1); },
+    async all(col){ return list(col); },
     async get(col, id){ const d = store[col]?.[id]; return d ? { id, ...d } : null; },
     async put(col, id, data){ set(col, id, data); save(); emit(col); },
     async add(col, data){ const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); set(col, id, data); save(); emit(col); return id; },
@@ -567,15 +597,17 @@ async function doLogin(){
 }
 
 function start(){
-  const watch = (col, key) => DB.watch(col, (docs, fromCache) => {
+  const watch = (col, key, opts) => DB.watch(col, (docs, fromCache) => {
     S[key] = docs; S.loaded[key] = true;
     if(key === 'config_list'){
       const main = docs.find(d => d.id === 'main');
-      if(main) S.config = main;
+      if(main){ S.config = main; if(!main.custBuilt && !fromCache && !start._cb){ start._cb = true; buildCustomers(); } }
       else if(!fromCache && !start._seeding){ start._seeding = true; seed(); }
     }
     indexAll(); render();
-  });
+  }, opts);
+  watch('customers', 'customers');
+  watch('activity', 'activity', { field: 'at', from: Date.now() - ACT_DAYS * 86400000 });
   watch('config', 'config_list');
   watch('products', 'products');
   watch('packs', 'packs');
@@ -616,6 +648,7 @@ function render(){
   const sy = window.scrollY;
   $('#app').innerHTML = `
     <header class="top"><h1>半吊子 訂單</h1>${DEMO ? '<span class="demo-flag">試用版</span>' : ''}
+      <button class="bell" data-act="feed" aria-label="最新動態">🔔${unreadCount() ? '<i></i>' : ''}</button>
       <button class="me" data-act="who">${esc(S.me)}</button></header>
     ${showRange ? rangeBar() : ''}
     <main>${({ cal: viewCal, kitchen: viewKitchen, pack: viewPack, field: viewField, orders: viewOrders, settings: viewSettings })[S.tab]()}</main>
@@ -759,10 +792,11 @@ function dayPanel(d){
 }
 
 /* ---------- 行程表單 ---------- */
-function openEvent(id, date){
+function openEvent(id, date, pre){
   const e = id ? S.events.find(x => x.id === id) : null;
   const firstEv = namedSlots().find(([i]) => i >= 5)?.[0] ?? namedSlots()[0]?.[0] ?? 8;
-  draft = e ? clean(e) : { title: '', slot: firstEv, start: date || today(), end: date || today(), people: [], note: '', repeat: 'none', repeatUntil: '', images: [] };
+  draft = e ? clean(e) : pre ? pre : { title: '', slot: firstEv, start: date || today(), end: date || today(), people: [], note: '', repeat: 'none', repeatUntil: '', images: [] };
+  draft._orig = e ? clean(e) : null;
   draft._kind = 'event'; draft._err = '';
   openModal(e ? '編輯行程' : '新增行程', () => {
     const d = draft;
@@ -779,7 +813,7 @@ function openEvent(id, date){
         ${thumbsHtml([...(d.images || []).map(id => ({ id, key: 'old:' + id })), ...(d._newImages || []).map((data, i) => ({ data, key: 'new:' + i }))], true)}
         ${d.updatedBy ? `<div class="meta">最後更新 ${esc(d.updatedBy)} ${fmtTime(d.updatedAt)}</div>` : ''}</div>
       ${d._err ? `<div class="err">${esc(d._err)}</div>` : ''}`;
-  }, `${e ? `<button class="btn danger" data-act="ev-del">刪除</button>` : ''}<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="ev-save">儲存</button>`);
+  }, `${e ? `<button class="btn danger" data-act="ev-del">刪除</button><button class="btn" data-act="copy" data-v="event" data-id="${e.id}">複製</button>` : ''}<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="ev-save">儲存</button>`);
 }
 async function commitImages(d, now){
   const newIds = [];
@@ -799,7 +833,13 @@ async function saveEvent(){
     const data = { title: d.title.trim(), slot: d.slot, slotLabel: cats()[d.slot] || d.slotLabel || '', start: d.start, end: d.end || d.start,
       people: d.people || [], note: d.note || '', repeat: d.repeat === 'weekly' ? 'weekly' : 'none', repeatUntil: d.repeat === 'weekly' ? (d.repeatUntil || '') : '',
       images: await commitImages(d, now), updatedBy: S.me, updatedAt: now, createdBy: d.createdBy || S.me, createdAt: d.createdAt || now };
-    d.id ? await DB.put('events', d.id, data) : await DB.add('events', data);
+    if(d.id){
+      await DB.put('events', d.id, data);
+      await logAct('event', d.id, data.title, evDateText(data), d._orig ? eventDiff(d._orig, data) : ['已更新']);
+    }else{
+      const nid = await DB.add('events', data);
+      await logAct('event', nid, data.title, evDateText(data), [d._copyFrom ? `已建立（複製自 ${md(d._copyFrom)}）` : '已建立']);
+    }
     closeModal(); toast('已儲存');
   }catch(e){ console.error(e); d._err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
 }
@@ -884,6 +924,7 @@ function orderCard(o, opts = {}){
   if(o.receipt?.need) needs.push(`<div><b>收據：</b>${o.receipt.taxId ? '統編 ' + esc(o.receipt.taxId) : '不需統編'}</div>`);
   if(numOr(o.amount) > 0 || ps.pays.length) needs.push(`<div><b>收款：</b>${numOr(o.amount) > 0 ? '訂單 ' + money(o.amount) + '｜' : ''}${ps.pays.map(p =>
     `${p.refund ? '退款' : ''}${esc(p.date ? p.date.slice(5).replace('-', '/') : '')} ${esc(p.method)}${payVal(p) != null ? ' ' + money(Math.abs(payVal(p))) : ''}${p.last5 ? ' 末五碼' + esc(p.last5) : ''}`).join('；') || '尚無收款'}</div>`);
+  if(o.method === 'delivery' && o.address) needs.push(`<div><b>地址：</b>${esc(o.address)}</div>`);
   if(o.note) needs.push(`<div><b>備註：</b>${esc(o.note)}</div>`);
   const imgs = (o.images || []).map(id => ({ id }));
   const acts = [];
@@ -894,6 +935,7 @@ function orderCard(o, opts = {}){
   }
   if(o.status === 'done') acts.push(`<button class="btn sm" data-act="status" data-id="${o.id}" data-v="ready">復原</button>`);
   acts.push(`<button class="btn sm" data-act="edit" data-id="${o.id}">編輯</button>`);
+  acts.push(`<button class="btn sm" data-act="copy" data-v="order" data-id="${o.id}">複製</button>`);
   acts.push(`<button class="btn sm danger" data-act="del-card" data-id="${o.id}" style="margin-left:auto">刪除</button>`);
   return `<div class="oc st-${o.status}" style="background:${tint(t.color)};border-color:${t.color}">
     <div class="l1"><span class="nm">${esc(o.name)}</span><a class="ph" href="tel:${esc(o.phone)}">${fmtPhone(o.phone)}</a>
@@ -909,6 +951,7 @@ function orderCard(o, opts = {}){
 
 /* ---------- ④ 訂單 ---------- */
 function viewOrders(){
+  if(S.ordersView === 'customers') return `<div class="vseg"><button data-act="oview" data-v="orders">訂單</button><button class="on">客戶</button></div>${viewCustomers()}`;
   const q = S.ordersQ.trim().toLowerCase();
   const qd = digits(q);
   let list = S.orders.filter(o => o.status !== 'cancel' || q);
@@ -916,11 +959,14 @@ function viewOrders(){
   const t = today();
   const up = list.filter(o => o.shipDate >= t).sort((a, b) => a.shipDate.localeCompare(b.shipDate));
   const past = list.filter(o => o.shipDate < t).sort((a, b) => b.shipDate.localeCompare(a.shipDate));
-  return `<div class="toolbar">
+  const cms = q ? custMatch(S.ordersQ).slice(0, 5) : [];
+  return `<div class="vseg"><button class="on">訂單</button><button data-act="oview" data-v="customers">客戶</button></div>
+    <div class="toolbar">
       <button class="btn pri" data-act="new">＋ 新增訂單</button>
       <button class="btn" data-act="import">匯入官網 Excel</button>
       <button class="btn" data-act="export">匯出 Excel</button></div>
     <input class="search" id="oq" placeholder="搜尋姓名、電話、官網訂單編號" value="${esc(S.ordersQ)}">
+    ${cms.length ? `<h2 class="sec" style="margin-top:4px">客戶（點開看所有歷史訂單）</h2>${cms.map(custRow).join('')}` : ''}
     ${qd.length >= 8 ? `<button class="btn sm" data-act="history" data-v="${qd}" style="margin:-4px 0 10px">查詢這支電話的所有歷史訂單</button>` : ''}
     <h2 class="sec">即將出貨（${up.length}）</h2>
     ${up.map(o => orderCard(o, { showDate: true })).join('') || '<div class="empty">沒有訂單</div>'}
@@ -974,7 +1020,7 @@ function viewSettings(){
 
   <div class="box"><div class="bt">這支手機</div>
     <div class="set-row"><div class="t1">目前使用者：${esc(S.me)}</div><button class="btn sm" data-act="who">切換</button></div></div>
-  <p class="sum" style="text-align:center">半吊子 訂單系統 v1.3${DEMO ? '・試用版（資料只存在這台裝置）' : ''}</p>`;
+  <p class="sum" style="text-align:center">半吊子 訂單系統 v1.4${DEMO ? '・試用版（資料只存在這台裝置）' : ''}</p>`;
 }
 function mapTargetText(m){
   if(m.kind === 'box') return '禮盒｜' + (S.bm[m.boxId]?.name || '（已刪除）');
@@ -1061,6 +1107,238 @@ const thumbsHtml = (ids, removable) => ids.length ? `<div class="thumbs">${ids.m
   ${removable ? `<button class="rm" data-act="img-rm" data-v="${esc(x.key)}">×</button>` : ''}</div>`).join('')}</div>` : '';
 
 /* ============================================================
+   最新動態（activity）
+   ============================================================ */
+const ACT_DAYS = 60;
+const md = s => s ? s.slice(5).replace('-', '/') : '—';
+const seenKey = () => 'hk-seen-' + S.me;
+function lastSeen(){ let v = LS.get(seenKey(), null); if(v == null){ v = Date.now(); LS.set(seenKey(), v); } return v; }
+const unreadCount = () => { if(!S.me) return 0; const ls = lastSeen(); return (S.activity || []).filter(a => a.by !== S.me && a.at > ls).length; };
+async function logAct(kind, refId, title, date, acts){
+  if(!acts || !acts.length) return;
+  try{ await DB.add('activity', { at: Date.now(), by: S.me, kind, refId: refId || '', title: title || '', date: date || '', acts }); }catch(e){ console.warn('activity', e); }
+}
+const methodText = o => o.method === 'delivery' ? '宅配' : (o.slot === 'am' ? '自取(早上)' : '自取');
+const amtText = o => numOr(o.amount) > 0 ? money(o.amount) : '未填';
+function orderDiff(a, b){
+  const out = [];
+  if(a.shipDate !== b.shipDate) out.push(`已更新日期 ${md(a.shipDate)}→${md(b.shipDate)}`);
+  if((a.name || '') !== (b.name || '')) out.push(`已更新姓名 ${a.name}→${b.name}`);
+  if((a.phone || '') !== (b.phone || '')) out.push(`已更新電話 ${fmtPhone(b.phone)}`);
+  if(typeOf(a).label !== typeOf(b).label) out.push(`已更新類型 ${typeOf(a).label}→${typeOf(b).label}`);
+  if((a.source || '') !== (b.source || '')) out.push(`已更新來源 ${b.source}`);
+  if(methodText(a) !== methodText(b)) out.push(`已更新取貨方式 ${methodText(a)}→${methodText(b)}`);
+  if((a.address || '') !== (b.address || '')) out.push(`已更新地址 ${b.address || '（清空）'}`);
+  const ia = itemsBrief(a), ib = itemsBrief(b); if(ia !== ib) out.push(`已更新品項：${ib}`);
+  if(numOr(a.amount) !== numOr(b.amount)) out.push(`已更新金額 ${amtText(a)}→${amtText(b)}`);
+  if(JSON.stringify(paysOf(a)) !== JSON.stringify(paysOf(b))) out.push(`已更新收款：${payState(b).text}`);
+  if(!!a.card?.need !== !!b.card?.need || (a.card?.text || '') !== (b.card?.text || '')) out.push(b.card?.need ? `已更新小卡：${b.card.text || '（未填內容）'}` : '已取消小卡');
+  if(!!a.receipt?.need !== !!b.receipt?.need || (a.receipt?.taxId || '') !== (b.receipt?.taxId || '')) out.push(b.receipt?.need ? `已更新收據${b.receipt.taxId ? ' 統編 ' + b.receipt.taxId : ''}` : '已取消收據');
+  if((a.note || '') !== (b.note || '')) out.push(`已更新備註：${b.note || '（清空）'}`);
+  const na = (a.images || []).length, nb = (b.images || []).length;
+  if(JSON.stringify(a.images || []) !== JSON.stringify(b.images || [])) out.push(nb >= na ? `已更新圖片（共 ${nb} 張）` : `已刪除圖片（剩 ${nb} 張）`);
+  if(a.status !== b.status) out.push(`狀態 ${statusText(a)}→${statusText(b)}`);
+  return out;
+}
+const evDateText = e => (e.end && e.end !== e.start) ? `${md(e.start)}–${md(e.end)}` : md(e.start);
+function eventDiff(a, b){
+  const out = [];
+  if(a.title !== b.title) out.push(`已更新標題 ${a.title}→${b.title}`);
+  if(evDateText(a) !== evDateText(b)) out.push(`已更新日期 ${evDateText(a)}→${evDateText(b)}`);
+  if(evType(a).label !== evType(b).label) out.push(`已更新類別 ${evType(a).label}→${evType(b).label}`);
+  if((a.people || []).join() !== (b.people || []).join()) out.push(`已更新參與的人：${(b.people || []).join('、') || '（無）'}`);
+  if((a.repeat || 'none') !== (b.repeat || 'none') || (a.repeatUntil || '') !== (b.repeatUntil || '')) out.push(b.repeat === 'weekly' ? `已設定每週重複${b.repeatUntil ? '到 ' + md(b.repeatUntil) : ''}` : '已取消每週重複');
+  if((a.note || '') !== (b.note || '')) out.push(`已更新記事：${b.note || '（清空）'}`);
+  if(JSON.stringify(a.images || []) !== JSON.stringify(b.images || [])) out.push(`已更新圖片（共 ${(b.images || []).length} 張）`);
+  return out;
+}
+function openFeed(){
+  const ls = lastSeen();
+  LS.set(seenKey(), Date.now());
+  const groups = new Map();
+  [...(S.activity || [])].sort((a, b) => a.at - b.at).forEach(a => {
+    const k = a.kind === 'import' ? 'imp:' + a.id : a.kind + ':' + a.refId;
+    const g = groups.get(k) || { key: k, kind: a.kind, refId: a.refId, items: [] };
+    g.items.push(a); g.last = a.at; g.title = a.title; g.date = a.date;
+    groups.set(k, g);
+  });
+  const list = [...groups.values()].sort((a, b) => b.last - a.last).slice(0, 150);
+  openModal('最新動態', () => `<div class="feed">${list.length ? list.map(g => {
+    const del = g.items.some(a => a.acts.includes('已刪除'));
+    const isNew = g.items.some(a => a.by !== S.me && a.at > ls);
+    const ev = g.kind === 'event' ? S.events.find(x => x.id === g.refId) : null;
+    const od = g.kind === 'order' ? S.orders.find(x => x.id === g.refId) : null;
+    const color = ev ? evType(ev).color : od ? typeOf(od).color : g.kind === 'import' ? '#8a7d70' : '#c9c2b9';
+    return `<div class="fg ${isNew ? 'new' : ''} ${del ? 'del' : ''}" data-act="feed-open" data-v="${esc(g.kind)}" data-id="${esc(g.refId)}">
+      <div class="ft"><span class="bar" style="background:${color}"></span><span class="ttl">${esc(g.title)}</span></div>
+      <div class="fd">${g.kind === 'event' ? '行程' : g.kind === 'import' ? '官網匯入' : '訂單'}${g.date ? '・' + esc(g.date.length > 10 ? g.date : md(g.date)) : ''}${del ? '・已刪除' : ''}</div>
+      ${g.items.map(a => `<div class="fl ${a.by !== S.me && a.at > ls ? 'nw' : ''}"><span class="who">${esc(a.by)}</span><span class="wa">${a.acts.map(esc).join('<br>')}</span><span class="wt">${fmtTime(a.at)}</span></div>`).join('')}
+    </div>`; }).join('') : '<div class="empty">最近 60 天沒有動態</div>'}</div>`);
+  render();
+}
+async function openFromFeed(kind, id){
+  if(kind === 'order'){
+    let o = S.orders.find(x => x.id === id);
+    if(!o){ o = await DB.get('orders', id).catch(() => null); if(o?.deleted) o = null; }
+    if(!o) return toast('這筆訂單已刪除');
+    closeModal(); return openOrderForm(o);
+  }
+  if(kind === 'event'){
+    if(!S.events.find(x => x.id === id)) return toast('這個行程已刪除');
+    closeModal(); return openEvent(id);
+  }
+}
+
+/* ============================================================
+   客戶名單
+   ============================================================ */
+const custId = phone => 'c' + digits(phone);
+const custOf = phone => (S.customers || []).find(c => c.id === custId(phone));
+async function upsertCustomer(o, isNew){
+  const phone = digits(o.phone); if(!phone) return;
+  const old = custOf(phone);
+  const data = { name: o.name || old?.name || '', phone, address: o.address || old?.address || '',
+    lastOrder: [old?.lastOrder || '', o.shipDate || ''].sort().pop(), orders: (old?.orders || 0) + (isNew ? 1 : 0), updatedAt: Date.now() };
+  if(old && old.name === data.name && old.address === data.address && old.lastOrder === data.lastOrder && !isNew) return;
+  try{ await DB.put('customers', custId(phone), data); }catch(e){ console.warn('customer', e); }
+}
+async function buildCustomers(){
+  try{
+    const all = (await DB.all('orders')).filter(o => !o.deleted && digits(o.phone));
+    const m = new Map();
+    all.sort((a, b) => (a.shipDate || '').localeCompare(b.shipDate || '')).forEach(o => {
+      const ph = digits(o.phone); const c = m.get(ph) || { name: '', phone: ph, address: '', lastOrder: '', orders: 0 };
+      c.name = o.name || c.name; c.address = o.address || c.address; c.lastOrder = o.shipDate || c.lastOrder; c.orders++; m.set(ph, c);
+    });
+    const items = [...m.values()].filter(c => !custOf(c.phone)).map(c => ({ col: 'customers', id: custId(c.phone), data: { ...c, updatedAt: Date.now() } }));
+    if(items.length) await DB.putMany(items);
+    await DB.patch('config', 'main', { custBuilt: true });
+  }catch(e){ console.warn('buildCustomers', e); }
+}
+function custMatch(q){
+  const ql = q.trim().toLowerCase(), qd = digits(q);
+  if(!ql) return [];
+  return (S.customers || []).filter(c => (c.name || '').toLowerCase().includes(ql) || (qd.length >= 3 && c.phone.includes(qd)) || (c.address || '').toLowerCase().includes(ql));
+}
+const custRow = c => `<div class="crow" data-act="cust-open" data-id="${esc(c.id)}"><div class="c1"><b>${esc(c.name || '（未填姓名）')}</b><span>${fmtPhone(c.phone)}</span></div>
+  <div class="c2">${c.address ? esc(c.address) + '・' : ''}${c.orders ? `訂過 ${c.orders} 次` : '尚無訂單'}${c.lastOrder ? '・最近 ' + md(c.lastOrder) : ''}</div></div>`;
+function viewCustomers(){
+  const q = S.custQ || '';
+  const list = (q.trim() ? custMatch(q) : [...(S.customers || [])]).sort((a, b) => (b.lastOrder || '').localeCompare(a.lastOrder || '') || (a.name || '').localeCompare(b.name || ''));
+  return `<div class="toolbar"><button class="btn pri" data-act="cust-open">＋ 新增客戶</button><button class="btn" data-act="cust-export">匯出客戶 Excel</button></div>
+    <input class="search" id="cq" placeholder="搜尋姓名、電話、地址" value="${esc(q)}">
+    <div class="sum">共 ${list.length} 位客戶${list.length > 200 ? '（顯示前 200 位，請用搜尋）' : ''}</div>
+    ${list.slice(0, 200).map(custRow).join('') || '<div class="empty">沒有符合的客戶</div>'}`;
+}
+let cust = null;
+function openCustomer(id){
+  const c = id ? (S.customers || []).find(x => x.id === id) : null;
+  cust = { id: c?.id || null, name: c?.name || '', phone: c?.phone || '', address: c?.address || '', hist: null, err: '' };
+  if(c) DB.whereEq('orders', 'phone', c.phone).then(r => { if(cust && cust.id === c.id){ cust.hist = r.filter(o => !o.deleted).sort((a, b) => (b.shipDate || '').localeCompare(a.shipDate || '')); rerenderModal(); } }).catch(() => { cust.hist = []; rerenderModal(); });
+  openModal(c ? '客戶資料' : '新增客戶', () => `
+    <div class="box"><div class="f"><label>姓名</label><input type="text" data-ck="name" value="${esc(cust.name)}"></div>
+      <div class="f"><label>電話 *</label><input type="tel" inputmode="tel" data-ck="phone" value="${esc(cust.phone)}"></div>
+      <div class="f"><label>宅配地址</label><textarea data-ck="address">${esc(cust.address)}</textarea></div>
+      ${cust.err ? `<div class="err">${esc(cust.err)}</div>` : ''}</div>
+    ${c ? `<div class="box"><div class="bt">歷史訂單${cust.hist ? `（${cust.hist.length}）` : ''}</div>
+      <button class="btn sm" data-act="cust-neworder" style="margin-bottom:8px">＋ 為這位客人建立訂單</button>
+      ${cust.hist == null ? '<div class="sum">讀取中…</div>' : cust.hist.length ? `<div class="dayp" style="margin:0;padding:0">${cust.hist.map(o => { const ty = typeOf(o);
+        return `<div class="drow ${o.status === 'cancel' ? 'dim' : ''}" data-act="cust-order" data-id="${o.id}"><span class="tag" style="background:${ty.color}">${md(o.shipDate)}</span><span class="it">${esc(itemsBrief(o))}</span><span class="r fm">${esc(statusText(o))}</span></div>`; }).join('')}</div>` : '<div class="sum">沒有訂單紀錄</div>'}</div>` : ''}`,
+    `${c ? '<button class="btn danger" data-act="cust-del">刪除</button>' : ''}<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="cust-save">儲存</button>`);
+}
+async function saveCustomer(){
+  const phone = digits(cust.phone);
+  if(!phone){ cust.err = '請填電話'; return rerenderModal(); }
+  const nid = custId(phone), old = (S.customers || []).find(x => x.id === cust.id), other = custOf(phone);
+  const data = { name: cust.name.trim(), phone, address: cust.address.trim(), lastOrder: [old?.lastOrder || '', other?.lastOrder || ''].sort().pop(),
+    orders: Math.max(old?.orders || 0, other?.orders || 0), updatedAt: Date.now() };
+  try{
+    await DB.put('customers', nid, data);
+    if(cust.id && cust.id !== nid) await DB.remove('customers', cust.id);
+    closeModal(); toast('已儲存客戶');
+  }catch(e){ cust.err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
+}
+function exportCustomers(){
+  if(!window.XLSX) return toast('Excel 元件尚未載入');
+  const rows = [...(S.customers || [])].sort((a, b) => (b.lastOrder || '').localeCompare(a.lastOrder || ''))
+    .map(c => ({ 姓名: c.name, 電話: c.phone, 地址: c.address || '', 訂購次數: c.orders || 0, 最近訂購: c.lastOrder || '' }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ 姓名: '無資料' }]), '客戶名單');
+  XLSX.writeFile(wb, `半吊子客戶名單_${today()}.xlsx`);
+}
+
+/* ============================================================
+   複製訂單／行程
+   ============================================================ */
+let cp = null;
+function orderCopyData(src, date){
+  const c = clean(src);
+  ['id', 'log', 'cyberId', 'posShip', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'deleted', 'images'].forEach(k => delete c[k]);
+  return Object.assign(c, { shipDate: date, status: 'todo', amount: null, payments: [], paid: false, payMethod: '', transferDate: '', last5: '' });
+}
+function eventCopyData(src, date){
+  const dur = daysBetween(src.start, src.end || src.start);
+  return { title: src.title, slot: src.slot, slotLabel: src.slotLabel, people: [...(src.people || [])], note: src.note || '',
+    start: date, end: addDays(date, dur), repeat: 'none', repeatUntil: '' };
+}
+async function dupImages(ids, now){
+  const out = [];
+  for(const id of ids || []){ const data = await loadImg(id); if(data){ const nid = await DB.add('images', { data, by: S.me, at: now }); imgCache[nid] = Promise.resolve(data); out.push(nid); } }
+  return out;
+}
+function openCopy(kind, id){
+  const src = kind === 'order' ? S.orders.find(x => x.id === id) : S.events.find(x => x.id === id);
+  if(!src) return;
+  const sd = kind === 'order' ? src.shipDate : src.start;
+  cp = { kind, src: clean(src), srcDate: sd, dates: [], month: (sd || today()).slice(0, 8) + '01', busy: false };
+  openModal(kind === 'order' ? '複製訂單' : '複製行程', () => {
+    const m0 = cp.month, first = parseYmd(m0), gs = addDays(m0, -first.getDay());
+    let cells = '';
+    for(let i = 0; i < 42; i++){ const d = addDays(gs, i); cells += `<button class="${d.slice(0, 7) !== m0.slice(0, 7) ? 'out' : ''} ${d === cp.srcDate ? 'src' : ''} ${cp.dates.includes(d) ? 'on' : ''}" data-act="cp-day" data-v="${d}">${parseYmd(d).getDate()}</button>`; }
+    return `<div class="box"><div class="sum" style="margin-top:0">複製「<b>${esc(kind === 'order' ? cp.src.name : cp.src.title)}</b>」（原本 ${md(cp.srcDate)}，框線標示）<br>點選要複製到的日期，可以選很多天。</div>
+      <div class="mhd"><button data-act="cp-mv" data-v="-1">‹</button><b>${first.getFullYear()}年${first.getMonth() + 1}月</b><button data-act="cp-mv" data-v="1">›</button></div>
+      <div class="mcal">${[...WD].map(w => `<div class="w">${w}</div>`).join('')}${cells}</div></div>
+      <div class="sum">已選：${cp.dates.length ? cp.dates.sort().map(md).join('、') : '（尚未選擇）'}</div>
+      <p class="sum">${kind === 'order' ? '會複製：類型、客人、品項、小卡、收據、地址、備註、圖片。不複製：金額、收款紀錄、狀態（一律待製作）。' : '會複製：標題、類別、參與的人、記事、圖片、天數。不複製每週重複。'}</p>`;
+  }, () => `<div class="mf"><button class="btn" data-act="close">關閉</button>
+    ${cp.dates.length === 1 ? '<button class="btn" data-act="cp-edit">先編輯再建立</button>' : ''}
+    <button class="btn pri" data-act="cp-go" ${!cp.dates.length || cp.busy ? 'disabled' : ''}>建立 ${cp.dates.length || ''} 筆</button></div>`);
+}
+async function runCopy(){
+  if(!cp.dates.length) return;
+  cp.busy = true; rerenderModal();
+  const now = Date.now(), src = cp.src;
+  try{
+    for(const d of [...cp.dates].sort()){
+      if(cp.kind === 'order'){
+        const data = { ...orderCopyData(src, d), images: await dupImages(src.images, now), createdBy: S.me, createdAt: now, updatedBy: S.me, updatedAt: now,
+          log: [{ by: S.me, at: now, act: `複製自 ${md(src.shipDate)}` }] };
+        const nid = await DB.add('orders', data);
+        await logAct('order', nid, data.name, d, [`已建立（複製自 ${md(src.shipDate)}）`]);
+        await upsertCustomer(data, true);
+      }else{
+        const data = { ...eventCopyData(src, d), images: await dupImages(src.images, now), createdBy: S.me, createdAt: now, updatedBy: S.me, updatedAt: now };
+        const nid = await DB.add('events', data);
+        await logAct('event', nid, data.title, evDateText(data), [`已建立（複製自 ${md(src.start)}）`]);
+      }
+    }
+    const n = cp.dates.length; closeModal(); toast(`已複製 ${n} 筆`);
+    if(cp?.kind === 'order' || true){ const first = [...(cp?.dates || [])].sort()[0]; if(first && first < S.windowFrom){ S.windowFrom = null; subscribeOrders(); } }
+  }catch(e){ console.error(e); cp.busy = false; toast('複製失敗：' + (e.code || e.message)); rerenderModal(); }
+}
+async function copyEdit(){
+  const d = cp.dates[0], src = cp.src, kind = cp.kind;
+  const imgs = [];
+  for(const id of src.images || []){ const data = await loadImg(id); if(data) imgs.push(data); }
+  closeModal();
+  if(kind === 'order'){
+    openOrderForm(null, d, { ...orderCopyData(src, d), _newImages: imgs, _copyFrom: src.shipDate });
+  }else{
+    openEvent(null, d, { ...eventCopyData(src, d), images: [], _newImages: imgs, _copyFrom: src.start });
+  }
+}
+
+/* ============================================================
    Order form
    ============================================================ */
 let draft = null;
@@ -1069,9 +1347,11 @@ function blankOrder(){
     method: 'pickup', slot: 'pm', lines: [], card: { need: false, text: '' }, receipt: { need: false, taxId: '' },
     amount: '', payments: [], status: 'todo', note: '' };
 }
-function openOrderForm(o, date){
-  draft = o ? clean(o) : blankOrder();
+function openOrderForm(o, date, pre){
+  draft = o ? clean(o) : pre ? pre : blankOrder();
+  draft._orig = o ? clean(o) : null;
   if(!o && date) draft.shipDate = date;
+  draft.address = draft.address || '';
   draft.typeSlot = typeOf(draft).slot;
   draft.payments = clean(paysOf(draft));
   draft.amount = numOr(draft.amount) ?? '';
@@ -1103,6 +1383,7 @@ function openOrderForm(o, date){
       <div class="box"><div class="bt">出貨</div>
         <div class="f"><label>出貨／取貨日 *</label><input type="date" data-k="shipDate" value="${esc(d.shipDate)}"></div>
         <div class="f"><label>取貨方式</label>${seg('method', [['pickup', '自取'], ['delivery', '宅配']], d.method)}</div>
+        ${d.method === 'delivery' ? `<div class="f"><label>宅配地址</label><textarea data-k="address" placeholder="收件地址">${esc(d.address)}</textarea>${d._addrAuto ? '<div class="hint" style="font-size:12.5px;color:var(--muted)">已帶入這位客人上次的地址</div>' : ''}</div>` : ''}
         ${d.method === 'pickup' ? `<div class="f"><label>取貨時段</label>${seg('slot', [['pm', '下午'], ['am', '早上（前一天要打包好）']], d.slot)}</div>` : ''}</div>
       <div class="box"><div class="bt">品項 *</div>${lines || '<div class="t2" style="color:var(--muted);font-size:14px;margin-bottom:8px">還沒有品項</div>'}
         <div class="acts"><button class="btn sm" data-act="line-add" data-v="item">＋ 單品</button><button class="btn sm" data-act="line-add" data-v="box">＋ 禮盒組合</button></div></div>
@@ -1130,7 +1411,7 @@ function openOrderForm(o, date){
         ${thumbsHtml([...(d.images || []).map(id => ({ id, key: 'old:' + id })), ...(d._newImages || []).map((data, i) => ({ data, key: 'new:' + i }))], true)}
         ${d.log?.length ? `<details><summary>修改紀錄（${d.log.length}）</summary>${d.log.slice().reverse().map(x => `<div class="t2" style="font-size:13px;color:var(--muted)">${fmtTime(x.at)} ${esc(x.by)}：${esc(x.act)}</div>`).join('')}</details>` : ''}</div>
       ${d._err ? `<div class="err">${esc(d._err)}</div>` : ''}`;
-  }, `${o ? `<button class="btn danger" data-act="del-order">刪除訂單</button>` : ''}<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="save-order">儲存</button>`);
+  }, `${o ? `<button class="btn danger" data-act="del-order">刪除</button><button class="btn" data-act="copy" data-v="order" data-id="${o.id}">複製</button>` : ''}<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="save-order">儲存</button>`);
 }
 function typeSeg(path, cur, curLabel){
   const named = namedSlots();
@@ -1163,16 +1444,24 @@ async function saveOrder(){
   const ps = payState(data), lastIn = [...data.payments].reverse().find(p => !p.refund), lastTr = [...data.payments].reverse().find(p => p.method === '匯款/轉帳');
   data.paid = ps.paid; data.payMethod = lastIn?.method || ''; data.transferDate = lastTr?.date || ''; data.last5 = lastTr?.last5 || '';
   if(data.method === 'delivery') data.slot = 'pm';
-  delete data._err; delete data.id; delete data._newImages; delete data._imgBusy; delete data._removedImages;
+  if(data.method !== 'delivery') data.address = data.address || '';
+  data.address = (data.address || '').trim();
+  const orig = d._orig, copyFrom = d._copyFrom;
+  ['_err', 'id', '_newImages', '_imgBusy', '_removedImages', '_orig', '_copyFrom', '_addrAuto'].forEach(k => delete data[k]);
   $('[data-act=save-order]').disabled = true;
   try{
     data.images = await commitImages(d, now);
     if(d.id){
-      data.log = [...(d.log || []), { by: S.me, at: now, act: '修改' }].slice(-30);
+      const changes = orig ? orderDiff(orig, data) : ['已更新'];
+      data.log = [...(d.log || []), { by: S.me, at: now, act: changes.length ? changes.join('；') : '修改' }].slice(-30);
       await DB.put('orders', d.id, data);
+      await logAct('order', d.id, data.name, data.shipDate, changes);
+      await upsertCustomer(data, false);
     }else{
-      data.createdBy = S.me; data.createdAt = now; data.log = [{ by: S.me, at: now, act: '新增' }];
-      await DB.add('orders', data);
+      data.createdBy = S.me; data.createdAt = now; data.log = [{ by: S.me, at: now, act: copyFrom ? `複製自 ${md(copyFrom)}` : '新增' }];
+      const nid = await DB.add('orders', data);
+      await logAct('order', nid, data.name, data.shipDate, [copyFrom ? `已建立（複製自 ${md(copyFrom)}）` : '已建立']);
+      await upsertCustomer(data, true);
     }
     closeModal(); toast('已儲存');
   }catch(e){ console.error(e); d._err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
@@ -1187,6 +1476,7 @@ async function changeStatus(id, st, extra = {}){
   const act = '狀態：' + (st === 'done' ? (o.method === 'delivery' ? '已出貨' : '已取貨') : STATUS[st]) + (extra.payments ? `（收款：${extra.payMethod}）` : '');
   try{
     await DB.patch('orders', id, { status: st, ...extra, updatedBy: S.me, updatedAt: now, log: [...(o.log || []), { by: S.me, at: now, act }].slice(-30) });
+    await logAct('order', id, o.name, o.shipDate, [`狀態 ${statusText(o)}→${statusText({ ...o, status: st })}${extra.payments ? `（收款：${extra.payMethod}）` : ''}`]);
     toast(act.replace('狀態：', ''));
   }catch(e){ toast('更新失敗：' + (e.code || e.message)); }
 }
@@ -1449,7 +1739,13 @@ async function runImport(){
       createdBy: S.me, createdAt: now, updatedBy: S.me, updatedAt: now, log: [{ by: S.me, at: now, act: '官網匯入' }] } });
   }
   try{
+    const cm = new Map();
+    ready.filter(r => digits(r.phone)).forEach(r => { const ph = digits(r.phone); const old = custOf(ph), c = cm.get(ph) || { name: r.name, phone: ph, address: old?.address || '', lastOrder: old?.lastOrder || '', orders: old?.orders || 0 };
+      c.name = r.name || c.name; c.lastOrder = [c.lastOrder, r.shipDate].sort().pop(); c.orders++; cm.set(ph, c); });
+    cm.forEach(c => items.push({ col: 'customers', id: custId(c.phone), data: { ...c, updatedAt: now } }));
     await DB.putMany(items);
+    const names = ready.map(r => r.name);
+    await logAct('import', '', `官網匯入 ${ready.length} 筆`, '', [names.slice(0, 12).join('、') + (names.length > 12 ? ` 等 ${names.length} 位` : '')]);
     const range = ready.map(r => r.shipDate).sort();
     if(range[0] < S.windowFrom){ S.windowFrom = null; subscribeOrders(); }
     closeModal(); toast(`已匯入 ${ready.length} 筆訂單`);
@@ -1467,7 +1763,7 @@ function exportExcel(){
     : `${l.productName}${l.packName}×${l.qty}`).join('；');
   const rows = os.map(o => ({
     出貨日: o.shipDate, 類型: typeOf(o).label, 狀態: statusText(o), 姓名: o.name, 電話: o.phone, 來源: o.source,
-    取貨方式: o.method === 'delivery' ? '宅配' : '自取', 時段: o.slot === 'am' ? '早上' : '下午', 品項: lineText(o),
+    取貨方式: o.method === 'delivery' ? '宅配' : '自取', 地址: o.address || '', 時段: o.slot === 'am' ? '早上' : '下午', 品項: lineText(o),
     小卡: o.card?.need ? (o.card.text || '需要') : '', 收據統編: o.receipt?.need ? (o.receipt.taxId || '需要') : '',
     付款: payState(o).text, 訂單金額: numOr(o.amount) ?? '', 已收: payState(o).received || '', 付款方式: o.payMethod || '', 匯款日期: o.transferDate || '', 末五碼: o.last5 || '',
     官網編號: o.cyberId || '', 備註: o.note || '', 建立: o.createdBy || '', 最後修改: `${o.updatedBy || ''} ${fmtTime(o.updatedAt)}` }));
@@ -1511,7 +1807,8 @@ document.addEventListener('click', async e => {
     case 'ev-del': {
       if(!confirmInline(el, '再按一次確認刪除')) return;
       const d = draft;
-      try{ await DB.remove('events', d.id); for(const im of d.images || []) await DB.remove('images', im).catch(() => {}); closeModal(); toast('已刪除行程'); }
+      try{ await DB.remove('events', d.id); for(const im of d.images || []) await DB.remove('images', im).catch(() => {});
+        await logAct('event', d.id, d.title, evDateText(d), ['已刪除']); closeModal(); toast('已刪除行程'); }
       catch(err){ toast('刪除失敗：' + (err.code || err.message)); }
       return;
     }
@@ -1530,6 +1827,7 @@ document.addEventListener('click', async e => {
     case 'set': {
       let val = v; if(['typeSlot', 'slot'].includes(el.dataset.path)) val = Number(v);
       setPath(draft, el.dataset.path, val);
+      if(el.dataset.path === 'method' && val === 'delivery' && !draft.address){ const c = custOf(draft.phone); if(c?.address){ draft.address = c.address; draft._addrAuto = true; } }
       return rerenderModal();
     }
     case 'line-add':
@@ -1539,6 +1837,20 @@ document.addEventListener('click', async e => {
     case 'payrow-add': draft.payments.push({ date: today(), method: '', amount: '', last5: '', refund: v === 'refund' }); return rerenderModal();
     case 'payrow-del': draft.payments.splice(+v, 1); return rerenderModal();
     case 'save-order': return saveOrder();
+    case 'feed': return openFeed();
+    case 'feed-open': return openFromFeed(v, id);
+    case 'copy': closeModal(); return openCopy(v, id);
+    case 'cp-day': { const i = cp.dates.indexOf(v); i < 0 ? cp.dates.push(v) : cp.dates.splice(i, 1); return rerenderModal(); }
+    case 'cp-mv': { const d = parseYmd(cp.month); d.setMonth(d.getMonth() + Number(v)); cp.month = ymd(d); return rerenderModal(); }
+    case 'cp-go': return runCopy();
+    case 'cp-edit': return copyEdit();
+    case 'oview': S.ordersView = v; return render();
+    case 'cust-open': return openCustomer(id);
+    case 'cust-save': return saveCustomer();
+    case 'cust-export': return exportCustomers();
+    case 'cust-del': if(!confirmInline(el, '再按一次確認刪除')) return; try{ await DB.remove('customers', cust.id); closeModal(); toast('已刪除客戶'); }catch(err){ toast('刪除失敗'); } return;
+    case 'cust-order': { const id2 = id; const o = cust.hist.find(x => x.id === id2); closeModal(); return o && openOrderForm(o); }
+    case 'cust-neworder': { const c = { ...cust }; closeModal(); return openOrderForm(null, null, { ...blankOrder(), name: c.name, phone: c.phone, address: c.address }); }
     case 'ship-go': return sendShip();
     case 'ship-skip': { const d = shipDraft; closeModal(); return changeStatus(d.id, 'done', { ...d.extra, _confirmed: true }); }
     case 'view-img': if(el.src) openViewer(el.src); return;
@@ -1603,6 +1915,7 @@ async function deleteOrder(d){
     if(d.cyberId) await DB.put('orders', d.id, { deleted: true, cyberId: d.cyberId, shipDate: d.shipDate, name: d.name, deletedBy: S.me, deletedAt: Date.now() });
     else await DB.remove('orders', d.id);
     for(const id of d.images || []) await DB.remove('images', id).catch(() => {});
+    await logAct('order', d.id, d.name, d.shipDate, ['已刪除']);
     toast('已刪除訂單'); return true;
   }catch(err){ toast('刪除失敗：' + (err.code || err.message)); return false; }
 }
@@ -1623,6 +1936,14 @@ async function onField(e){
     saveRange(); subscribeOrders(); return render();
   }
   if(e.isComposing) return;
+  if(el.id === 'cq'){ S.custQ = el.value; const pos = el.selectionStart; render(); const n = $('#cq'); n.focus(); n.setSelectionRange(pos, pos); return; }
+  if(el.dataset.ck != null && cust){ cust[el.dataset.ck] = el.value; return; }
+  if(el.dataset.k === 'phone' && draft && e.type === 'change'){
+    draft.phone = el.value;
+    const c = custOf(el.value);
+    if(c){ let ch = false; if(!draft.name && c.name){ draft.name = c.name; ch = true; } if(draft.method === 'delivery' && !draft.address && c.address){ draft.address = c.address; draft._addrAuto = true; ch = true; } if(ch) rerenderModal(); }
+    return;
+  }
   if(el.id === 'oq'){ S.ordersQ = el.value; const pos = el.selectionStart; render(); const n = $('#oq'); n.focus(); n.setSelectionRange(pos, pos); return; }
   if(el.id === 'impFile' && e.type === 'change' && el.files[0]) return handleImportFile(el.files[0]);
   if(el.dataset.imgup != null && draft && e.type === 'change'){
