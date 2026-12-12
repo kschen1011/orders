@@ -234,6 +234,31 @@ details summary{cursor:pointer;color:var(--brown);font-size:14px}
 #viewer.show{display:flex}
 #viewer img{max-width:100%;max-height:100%;object-fit:contain}
 #viewer button{position:absolute;top:12px;right:12px;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:50%;width:40px;height:40px;font-size:22px}
+.bk-day{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.bk-day.done{background:#f1efec}
+.bk-day.over{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
+.bk-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bk-h>b{font-size:16px}
+.bk-h .cap{margin-left:auto;font-size:13.5px;color:var(--muted)}
+.bk-bar{height:6px;background:var(--soft);border-radius:3px;margin:6px 0;overflow:hidden}
+.bk-bar i{display:block;height:100%;background:var(--brown-2)}
+.bk-bar i.ov{background:var(--red)}
+.bk-r{display:flex;gap:8px;align-items:baseline;padding:6px 0 0;border-top:1px dashed #eee5da;font-size:15px}
+.bk-r .n{flex:1;font-weight:700}
+.bk-r .c{font-weight:700;font-variant-numeric:tabular-nums}
+.bk-r .g{color:var(--muted);font-size:12.5px;min-width:76px;text-align:right}
+.bk-s{font-size:12px;color:var(--muted);padding:1px 0 5px}
+.bk-off{display:flex;justify-content:space-between;gap:8px;font-size:13.5px;color:var(--muted);padding:8px 12px;border:1px dashed var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer;background:#faf7f3}
+.bk-rd{display:flex;gap:10px;padding:7px 0;border-top:1px dashed #eee5da;font-size:14.5px}
+.bk-rd:first-of-type{border-top:0}
+.bk-rd .tm{font-variant-numeric:tabular-nums;color:var(--brown);font-weight:700;white-space:nowrap}
+.bk-rd .nt{font-size:12.5px;color:#c26a00;margin-top:2px}
+.bk-ft{display:grid;grid-template-columns:1fr 62px 50px 34px 64px 44px;gap:4px;align-items:center;font-size:13.5px;margin-bottom:6px}
+.bk-ft.hd{font-size:11.5px;color:var(--muted)}
+.bk-ft input,.bk-ft select{width:100%;min-width:0;padding:5px 4px;border:1px solid var(--line);border-radius:7px;font-size:13px;background:#fff}
+.bk-ft input[type=checkbox]{width:20px;height:20px;justify-self:center}
+.bk-st{display:flex;align-items:center;gap:8px}
+.bk-st input{width:72px;text-align:center;padding:6px;border:1px solid var(--line);border-radius:8px;font-size:16px}
 </style>
 </head>
 <body>
@@ -244,7 +269,7 @@ details summary{cursor:pointer;color:var(--brown);font-size:14px}
 
 <script type="module">
 /* ============================================================
-   半吊子廚房 訂單系統  v1.0
+   半吊子廚房 訂單系統  v1.5（v1.5 新增：烘烤排程）
    ============================================================ */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCO4o2C3ooVYMnYa9igM-Cs8Jh_Ogxn9Ec",
@@ -430,7 +455,10 @@ function demoDB(){
     async get(col, id){ const d = store[col]?.[id]; return d ? { id, ...d } : null; },
     async put(col, id, data){ set(col, id, data); save(); emit(col); },
     async add(col, data){ const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); set(col, id, data); save(); emit(col); return id; },
-    async patch(col, id, data){ store[col][id] = { ...store[col][id], ...clean(data) }; save(); emit(col); },
+    async patch(col, id, data){ // 支援 'a.b.c' 欄位路徑（同 Firestore updateDoc）
+      const cur = (store[col] ||= {})[id] ||= {};
+      for(const [k, v] of Object.entries(clean(data))){ const ks = k.split('.'); let o = cur; ks.slice(0, -1).forEach(x => o = (o[x] && typeof o[x] === 'object') ? o[x] : (o[x] = {})); o[ks.at(-1)] = v; }
+      save(); emit(col); },
     async remove(col, id){ delete store[col]?.[id]; save(); emit(col); },
     async whereEq(col, field, val){ return list(col).filter(d => d[field] === val); },
     async putMany(items){ const cols = new Set(); items.forEach(x => { set(x.col, x.id, x.data); cols.add(x.col); }); save(); cols.forEach(emit); }
@@ -600,6 +628,7 @@ function start(){
   const watch = (col, key, opts) => DB.watch(col, (docs, fromCache) => {
     S[key] = docs; S.loaded[key] = true;
     if(key === 'config_list'){
+      S.bake = docs.find(d => d.id === 'bake') || null;
       const main = docs.find(d => d.id === 'main');
       if(main){ S.config = main; if(!main.custBuilt && !fromCache && !start._cb){ start._cb = true; buildCustomers(); } }
       else if(!fromCache && !start._seeding){ start._seeding = true; seed(); }
@@ -639,7 +668,7 @@ function subscribeOrders(){
    Rendering
    ============================================================ */
 const TABS = [
-  ['cal', '行事曆', '📅'], ['kitchen', '內場', '🍪'], ['pack', '包裝', '📦'], ['field', '外場', '🛍'], ['orders', '訂單', '📝'], ['settings', '設定', '⚙']
+  ['cal', '行事曆', '📅'], ['kitchen', '內場', '🍪'], ['bake', '排程', '🔥'], ['pack', '包裝', '📦'], ['field', '外場', '🛍'], ['orders', '訂單', '📝'], ['settings', '設定', '⚙']
 ];
 function render(){
   if(!S.config){ $('#app').innerHTML = `<div class="empty">載入中…</div>`; return; }
@@ -651,7 +680,7 @@ function render(){
       <button class="bell" data-act="feed" aria-label="最新動態">🔔${unreadCount() ? '<i></i>' : ''}</button>
       <button class="me" data-act="who">${esc(S.me)}</button></header>
     ${showRange ? rangeBar() : ''}
-    <main>${({ cal: viewCal, kitchen: viewKitchen, pack: viewPack, field: viewField, orders: viewOrders, settings: viewSettings })[S.tab]()}</main>
+    <main>${({ cal: viewCal, kitchen: viewKitchen, bake: viewBake, pack: viewPack, field: viewField, orders: viewOrders, settings: viewSettings })[S.tab]()}</main>
     <nav class="tabs"><div class="in">${TABS.map(([k, l, ic]) =>
       `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-v="${k}"><span class="ic">${ic}</span>${l}</button>`).join('')}</div></nav>`;
   window.scrollTo(0, sy);
@@ -1020,12 +1049,446 @@ function viewSettings(){
 
   <div class="box"><div class="bt">這支手機</div>
     <div class="set-row"><div class="t1">目前使用者：${esc(S.me)}</div><button class="btn sm" data-act="who">切換</button></div></div>
-  <p class="sum" style="text-align:center">半吊子 訂單系統 v1.4${DEMO ? '・試用版（資料只存在這台裝置）' : ''}</p>`;
+  <p class="sum" style="text-align:center">半吊子 訂單系統 v1.5${DEMO ? '・試用版（資料只存在這台裝置）' : ''}</p>`;
 }
 function mapTargetText(m){
   if(m.kind === 'box') return '禮盒｜' + (S.bm[m.boxId]?.name || '（已刪除）');
   if(m.kind === 'item') return '單品｜' + (S.pm[m.productId]?.name || '?') + '　' + (S.km[m.packId]?.name || '?');
   return '?';
+}
+
+/* ============================================================
+   v1.5 烘烤排程（只排雪球）— 資料存在 config/bake
+   ============================================================ */
+const BK_TYPES = { full: '全天烤', half: '半天烤', dough: '打麵團', off: '休', ot: '加班' };
+const BK_SEQ = ['海鹽焦糖', '桂花烏龍', '伯爵', '可可', '仙草', '紅麴', '四季', '原味', '包心', '芝麻', '鹹蛋', '莓果', '酸奶'];
+const dk = d => 'd' + d.replace(/-/g, '');
+const undk = k => `${k.slice(1, 5)}-${k.slice(5, 7)}-${k.slice(7, 9)}`;
+const hm = m => { const x = 480 + Math.round(m); return `${Math.floor(x / 60)}:${pad(x % 60)}`; };
+const isSnow = pid => (S.pm[pid]?.series || '') === '雪球';
+const pname = pid => (S.pm[pid]?.name || '（已刪除）').replace(/雪球$/, '');
+function bakeCfg(){
+  const b = S.bake || {};
+  const n = (v, d) => Number(v) > 0 ? Number(v) : d;
+  return { capFull: n(b.capFull, 60), capHalf: n(b.capHalf, 30), tpu: n(b.tpu, 150), bagL: n(b.bagL, 4), bagS: n(b.bagS, 3), ahead: n(b.ahead, 5),
+    flavors: b.flavors || {}, stock: b.stock || {}, days: b.days || {}, adopted: b.adopted || null };
+}
+function flDefault(name){
+  const s = String(name || ''), i = BK_SEQ.findIndex(k => s.includes(k));
+  return { bag: 'L', time: /鹹蛋/.test(s) ? 65 : /莓果|酸奶/.test(s) ? 33 : 43, only6: /鹹蛋/.test(s), grp: /伯爵|仙草/.test(s) ? '伯爵仙草' : '', seq: i < 0 ? 7.5 : i + 1 };
+}
+const fl = (pid, B = bakeCfg()) => { const f = { ...flDefault(S.pm[pid]?.name), ...(B.flavors[pid] || {}) }; f.time = Number(f.time) || 43; f.seq = Number(f.seq) || 99; return f; };
+const bagTr = (pid, B = bakeCfg()) => fl(pid, B).bag === 'S' ? B.bagS : B.bagL;
+const bagName = (pid, B) => fl(pid, B).bag === 'S' ? '小袋' : '大袋';
+const snowProducts = (B = bakeCfg()) => S.products.filter(p => p.series === '雪球' && p.active !== false).sort((a, b) => fl(a.id, B).seq - fl(b.id, B).seq);
+const snowOpts = (sel, B) => `<option value="">選口味</option>` + snowProducts(B).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(pname(p.id))}</option>`).join('');
+function dayInfo(d, B = bakeCfg()){
+  const r = B.days[dk(d)] || {}, dow = parseYmd(d).getDay();
+  const type = r.type || (dow === 0 || dow === 1 ? 'off' : 'full');
+  const def = type === 'full' ? B.capFull : type === 'half' ? B.capHalf : 0;
+  const store = Object.fromEntries(Object.entries(r.store || {}).filter(([, n]) => Number(n) > 0).map(([p, n]) => [p, Number(n)]));
+  return { ...r, type, def, cap: r.cap != null && r.cap !== '' ? Number(r.cap) : def, store, staff: r.staff || [], locked: !!r.locked, done: r.done || null };
+}
+/* 扣袋數：先用開過的半袋（約半袋的盤數），再用整袋；開了沒用完的那袋記成 0.5 袋 */
+function deductBags(stock, trays, bt){
+  let s = Number(stock) || 0, T = Number(trays) || 0;
+  if(T <= 0) return s;
+  if(Math.abs(s % 1 - .5) < 1e-6){ s -= .5; T -= bt / 2; }
+  if(T > 1e-6){ const full = Math.floor(T / bt + 1e-6); s -= full; if(T - full * bt > 1e-6) s -= .5; }
+  return Math.round(s * 2) / 2;
+}
+
+/* 訂單 → 各出貨日各口味顆數 → 從出貨前一天往前倒推分配到烘烤日 */
+function planBake(){
+  const B = bakeCfg(), t = today(), T = B.tpu, end = addDays(t, 60);
+  const need = {};
+  for(const o of S.orders){
+    if(o.status === 'cancel' || o.status === 'done' || !(o.shipDate > t && o.shipDate <= end)) continue;
+    for(const x of expand(o)){
+      if(!x.units || !isSnow(x.productId)) continue;
+      const m = need[o.shipDate] ||= {}; m[x.productId] = (m[x.productId] || 0) + x.units;
+    }
+  }
+  const fixed = {}, covered = {};
+  for(const [k, r] of Object.entries(B.days)){
+    if(!r?.locked) continue;
+    const d = undk(k); fixed[d] = r.alloc || [];
+    for(const a of fixed[d]) if(a.s > t){ const m = covered[a.s] ||= {}; m[a.p] = (m[a.p] || 0) + a.u; }
+  }
+  const rem = {}, excess = [];
+  for(const s of new Set([...Object.keys(need), ...Object.keys(covered)])){
+    for(const p of new Set([...Object.keys(need[s] || {}), ...Object.keys(covered[s] || {})])){
+      const diff = (need[s]?.[p] || 0) - (covered[s]?.[p] || 0);
+      if(diff > 0) (rem[s] ||= {})[p] = diff; else if(diff < 0) excess.push({ s, p, u: -diff });
+    }
+  }
+  const load = {}, alloc = {};
+  const loadOf = d => {
+    if(!load[d]){ load[d] = {}; for(const [p, n] of Object.entries(dayInfo(d, B).store)) load[d]['store:' + p] = n * T; }
+    return load[d];
+  };
+  const usedT = d => Object.values(loadOf(d)).reduce((s, u) => s + Math.ceil(u / T), 0);
+  const put = (d, s, p, u) => {
+    const L = loadOf(d); L[p] = (L[p] || 0) + u;
+    const a = alloc[d] ||= []; const e = a.find(x => x.s === s && x.p === p); e ? e.u += u : a.push({ s, p, u });
+  };
+  const ships = Object.keys(rem).sort().reverse();
+  for(const pass of [1, 2]){ // 第 1 輪：要拆到別天時以整袋為單位；第 2 輪：補滿剩下的空位
+    for(const s of ships){
+      const ps = Object.entries(rem[s]).filter(([, u]) => u > 0).sort((a, b) => b[1] - a[1]);
+      for(const [p] of ps){
+        for(let k = 1; k <= B.ahead && rem[s][p] > 0; k++){
+          const d = addDays(s, -k); if(d < t) break;
+          const info = dayInfo(d, B); if(info.locked || info.cap <= 0) continue;
+          const cur = loadOf(d)[p] || 0;
+          const free = info.cap - usedT(d) + Math.ceil(cur / T);
+          let x = Math.min(rem[s][p], free * T - cur);
+          if(x <= 0) continue;
+          if(pass === 1 && x < rem[s][p]){ const bu = bagTr(p, B) * T; x = Math.floor(x / bu) * bu; if(x <= 0) continue; }
+          put(d, s, p, x); rem[s][p] -= x;
+        }
+      }
+    }
+  }
+  const short = [];
+  for(const s of ships) for(const [p, u] of Object.entries(rem[s])) if(u > 0) short.push({ s, p, u });
+  return { B, need, fixed, alloc, short, excess };
+}
+/* 畫面上顯示的排程：鎖定的照鎖定；其餘照「已採用」的版本，沒採用過就顯示建議 */
+function bakeShow(P){
+  const B = P.B, t = today(), ad = B.adopted, T = B.tpu, show = {};
+  for(const [d, a] of Object.entries(P.fixed)) if(d >= t) show[d] = { alloc: a, src: dayInfo(d, B).done ? 'done' : 'locked' };
+  if(ad){ for(const [k, a] of Object.entries(ad.plan || {})){ const d = undk(k); if(d >= t && !show[d] && !dayInfo(d, B).locked) show[d] = { alloc: a || [], src: 'adopted' }; } }
+  else for(const [d, a] of Object.entries(P.alloc)) if(!show[d]) show[d] = { alloc: a, src: 'fresh' };
+  const trayMap = a => { const m = {}; (a || []).forEach(x => m[x.p] = (m[x.p] || 0) + x.u); Object.keys(m).forEach(p => m[p] = Math.ceil(m[p] / T)); return m; };
+  const diff = [];
+  if(ad){
+    const days = new Set([...Object.keys(P.alloc), ...Object.keys(ad.plan || {}).map(undk)]);
+    for(const d of [...days].sort()){
+      if(d < t || dayInfo(d, B).locked) continue;
+      const a = trayMap(ad.plan?.[dk(d)]), b = trayMap(P.alloc[d]);
+      for(const p of new Set([...Object.keys(a), ...Object.keys(b)])) if((a[p] || 0) !== (b[p] || 0)) diff.push(`${fmtDate(d)} ${pname(p)} ${a[p] || 0} → ${b[p] || 0} 盤`);
+    }
+  }
+  const servedBy = {};
+  for(const [d, v] of Object.entries(show)) for(const x of v.alloc || []) ((servedBy[x.s] ||= {})[x.p] ||= []).push({ d, u: x.u });
+  Object.values(servedBy).forEach(m => Object.values(m).forEach(l => l.sort((a, b) => b.d.localeCompare(a.d))));
+  return { show, diff, servedBy };
+}
+function bakeDays(V, B){
+  const t = today(); let last = addDays(t, 13);
+  Object.keys(V.show).forEach(d => { if(d > last) last = d; });
+  Object.keys(B.days).map(undk).forEach(d => { if(d > last && d <= addDays(t, 60)) last = d; });
+  const out = []; for(let d = t; d <= last; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+function dayBake(d, alloc, B){
+  const info = dayInfo(d, B), T = B.tpu, m = {};
+  const row = p => m[p] ||= { p, u: 0, store: 0, ships: {} };
+  for(const a of alloc || []){ const r = row(a.p); r.u += a.u; r.ships[a.s] = (r.ships[a.s] || 0) + a.u; }
+  for(const [p, n] of Object.entries(info.store)) row(p).store += n;
+  const rows = Object.values(m).map(r => { const ot = Math.ceil(r.u / T); return { ...r, ot, spare: ot * T - r.u, trays: ot + r.store }; })
+    .filter(r => r.trays > 0).sort((a, b) => fl(a.p, B).seq - fl(b.p, B).seq);
+  return { info, rows, total: rows.reduce((s, r) => s + r.trays, 0) };
+}
+
+/* ---------- 烤箱排程 ---------- */
+function takeRound(q, cap){
+  const items = []; let n = 0, blocked = false;
+  while(n < cap && q.length){
+    const it = q[0];
+    if(it.f.grp && items.some(x => x.p !== it.p && x.f.grp === it.f.grp)){ blocked = true; break; }
+    const take = Math.min(cap - n, it.n);
+    const ex = items.find(x => x.p === it.p); ex ? ex.n += take : items.push({ p: it.p, n: take, f: it.f });
+    n += take; it.n -= take; if(it.n <= 0) q.shift();
+  }
+  return { items, n, blocked, time: Math.max(...items.map(x => x.f.time)) };
+}
+function simOven(q0, s0, k){
+  const q = q0.map(x => ({ ...x })), sq = s0.map(x => ({ ...x }));
+  const A = { name: '六盤烤箱', cap: 6, t: 0, rounds: [], ins: 0 }, Bo = { name: '四盤烤箱', cap: 4, t: 0, rounds: [] };
+  for(let g = 0; (q.length || sq.length) && g < 400; g++){
+    const useB = q.length > 0 && Bo.t <= A.t;
+    const o = useB ? Bo : A;
+    let r;
+    if(useB) r = takeRound(q, 4);
+    else if(A.ins < k && q.length){ r = takeRound(q, 6); A.ins++; }
+    else if(sq.length) r = takeRound(sq, 6);
+    else r = takeRound(q, 6);
+    if(!r.items.length) break;
+    o.rounds.push({ ...r, start: o.t, end: o.t + r.time }); o.t += r.time;
+  }
+  return { ovens: [A, Bo], end: Math.max(A.t, Bo.t) };
+}
+/* 鹹蛋只用六盤烤箱；k = 六盤烤箱在鹹蛋之前先插幾輪其他口味；鹹蛋兩輪以上時最多插一輪。取最早烤完的排法 */
+function ovenPlan(rows, B){
+  const items = rows.filter(r => r.trays > 0).map(r => ({ p: r.p, n: r.trays, f: fl(r.p, B) }));
+  if(!items.length) return null;
+  const q0 = items.filter(i => !i.f.only6), s0 = items.filter(i => i.f.only6);
+  const sR = Math.ceil(s0.reduce((a, i) => a + i.n, 0) / 6), qT = q0.reduce((a, i) => a + i.n, 0);
+  const maxK = !s0.length ? 0 : sR >= 2 ? Math.min(1, Math.ceil(qT / 6)) : Math.ceil(qT / 6);
+  let best = null;
+  for(let k = 0; k <= maxK; k++){ const r = simOven(q0, s0, k); if(!best || r.end < best.end) best = r; }
+  return best;
+}
+
+/* ---------- 包裝：把出貨日的罐／小包，依烘烤日分到的顆數分配 ---------- */
+function dayPacks(d, alloc, servedBy){
+  const tot = new Map(), byP = {};
+  for(const key of [...new Set((alloc || []).map(a => a.s + '|' + a.p))]){
+    const [s, p] = key.split('|');
+    let a0 = 0, a1 = 0, acc = 0;
+    for(const g of servedBy[s]?.[p] || []){ if(g.d === d){ a0 = acc; a1 = acc + g.u; } acc += g.u; }
+    const packs = [];
+    for(const o of S.orders) if(o.shipDate === s && o.status !== 'cancel' && o.status !== 'done')
+      for(const x of expand(o)) if(x.productId === p && x.count){ const k = S.km[x.packId]; for(let i = 0; i < x.count; i++) packs.push({ name: k?.name || x.packName, size: Number(x.packSize) || 1, order: k?.order ?? 99 }); }
+    packs.sort((a, b) => a.order - b.order || b.size - a.size);
+    let cum = 0;
+    for(const k of packs){
+      const mid = cum + k.size / 2; cum += k.size;
+      if(mid < a0 || mid >= a1) continue;
+      const key2 = k.name + '|' + k.size;
+      const t1 = tot.get(key2) || { ...k, count: 0 }; t1.count++; tot.set(key2, t1);
+      const bp = byP[p] ||= new Map(); const t2 = bp.get(key2) || { ...k, count: 0 }; t2.count++; bp.set(key2, t2);
+    }
+  }
+  return { tot: [...tot.values()].sort((a, b) => a.order - b.order || b.size - a.size), byP };
+}
+function doughProj(V, B){
+  const out = {};
+  for(const p of snowProducts(B)) out[p.id] = { left: Number(B.stock[p.id]) || 0, short: null, trays: 0 };
+  for(const d of bakeDays(V, B)){
+    const v = V.show[d]; if(v?.src === 'done' || dayInfo(d, B).done) continue;
+    for(const r of dayBake(d, v?.alloc, B).rows){
+      const o = out[r.p] ||= { left: Number(B.stock[r.p]) || 0, short: null, trays: 0 };
+      o.trays += r.trays; o.left = deductBags(o.left, r.trays, bagTr(r.p, B));
+      if(o.left < 0 && !o.short) o.short = d;
+    }
+  }
+  return out;
+}
+
+/* ---------- 寫入 ---------- */
+let bakeInit = null;
+async function bakePatch(data){
+  if(!S.bake){
+    bakeInit ||= DB.get('config', 'bake').then(d => d ? null : DB.put('config', 'bake', { createdAt: Date.now() })).catch(e => { bakeInit = null; throw e; });
+    await bakeInit;
+  }
+  await DB.patch('config', 'bake', data);
+}
+const allocData = a => (a || []).map(x => ({ s: x.s, p: x.p, u: x.u }));
+async function bakeAdopt(){
+  const P = planBake(), t = today(), plan = {};
+  for(const [d, a] of Object.entries(P.alloc)) if(d >= t) plan[dk(d)] = allocData(a);
+  try{ await bakePatch({ adopted: { at: Date.now(), by: S.me, plan } }); await logAct('bake', 'adopt', '烘烤排程', '', ['已採用新的排程建議']); toast('已採用'); }
+  catch(e){ toast('失敗：' + (e.code || e.message)); }
+}
+async function bakeLock(d, on){
+  const k = dk(d);
+  try{
+    if(on){ const V = bakeShow(planBake()); await bakePatch({ [`days.${k}.locked`]: true, [`days.${k}.alloc`]: allocData(V.show[d]?.alloc) }); }
+    else await bakePatch({ [`days.${k}.locked`]: false, [`days.${k}.alloc`]: null });
+    await logAct('bake', d, `${fmtDate(d)} 烘烤排程`, d, [on ? '已鎖定' : '已解鎖']);
+    toast(on ? '已鎖定' : '已解鎖');
+  }catch(e){ toast('失敗：' + (e.code || e.message)); }
+}
+
+/* ---------- 畫面 ---------- */
+function viewBake(){
+  const sub = S.bakeView || 'plan';
+  const P = planBake(), V = bakeShow(P);
+  return `<div class="vseg"><button class="${sub === 'plan' ? 'on' : ''}" data-act="bk-sub" data-v="plan">烘烤排程</button><button class="${sub === 'dough' ? 'on' : ''}" data-act="bk-sub" data-v="dough">冷凍麵團</button></div>
+    ${sub === 'dough' ? viewDough(P, V) : viewPlan(P, V)}
+    <button class="btn block" data-act="bk-set" style="margin-top:14px">⚙ 排程設定（口味、預設盤數）</button>`;
+}
+function viewPlan(P, V){
+  const B = P.B, t = today(), al = [];
+  if(P.short.length){
+    const g = {}; P.short.forEach(x => (g[x.s] ||= []).push(x));
+    al.push(`<div class="alert red"><b>排不下的盤數</b><ul>${Object.keys(g).sort().map(s => {
+      const xs = g[s], trays = xs.reduce((a, x) => a + Math.ceil(x.u / B.tpu), 0), cands = [];
+      for(let k = B.ahead; k >= 1; k--){ const d = addDays(s, -k); if(d < t) continue; const i = dayInfo(d, B); if(!i.locked && i.cap <= 0) cands.push(d); }
+      return `<li>${fmtDate(s)} 出貨：${xs.map(x => `${esc(pname(x.p))} ${Math.ceil(x.u / B.tpu)} 盤`).join('、')}<br><small>${cands.length
+        ? `→ 可以安排 ${cands.map(fmtDate).join(' 或 ')} 加班，至少 ${trays} 盤`
+        : `→ 出貨前 ${B.ahead} 天都排滿了，請調高某天的盤數上限`}</small></li>`;
+    }).join('')}</ul></div>`);
+  }
+  if(!B.adopted && Object.keys(P.alloc).length)
+    al.push(`<div class="alert amber"><b>目前是系統建議，還沒採用</b>主管確認後按「採用建議」。之後訂單或設定有變動時，系統會列出差異，按採用才會改。<div class="acts"><button class="btn pri sm" data-act="bk-adopt">採用建議</button></div></div>`);
+  else if(V.diff.length)
+    al.push(`<div class="alert amber"><b>訂單或設定有變動，建議調整</b><ul>${V.diff.slice(0, 15).map(x => `<li>${esc(x)}</li>`).join('')}${V.diff.length > 15 ? `<li>…共 ${V.diff.length} 項</li>` : ''}</ul><div class="acts"><button class="btn pri sm" data-act="bk-adopt">採用新建議</button></div></div>`);
+  if(!Object.keys(B.stock).length) al.push(`<div class="alert amber"><b>還沒輸入冷凍麵團袋數</b>到上方「冷凍麵團」輸入後，系統才能提醒哪個口味會不夠。</div>`);
+  else {
+    const ds = Object.entries(doughProj(V, B)).filter(([, o]) => o.short);
+    if(ds.length) al.push(`<div class="alert red"><b>冷凍麵團不夠</b><ul>${ds.map(([p, o]) => `<li>${esc(pname(p))}：排到 ${fmtDate(o.short)} 會不夠，要先打麵團</li>`).join('')}</ul></div>`);
+  }
+  if(P.excess.length) al.push(`<div class="alert amber"><b>已鎖定的日子比訂單多</b>${P.excess.map(x => `${md(x.s)} 出貨 ${esc(pname(x.p))} 多 ${x.u} 顆`).join('、')}<br><small>可能是訂單減少或取消，多出來的可以當門市備貨。</small></div>`);
+  return `${al.join('')}<div class="sum">每盤 ${B.tpu} 顆・大袋約 ${B.bagL} 盤、小袋約 ${B.bagS} 盤（袋數換算有誤差，以實際為準）</div>
+    ${bakeDays(V, B).map(d => dayCard(d, V, B)).join('')}`;
+}
+function dayCard(d, V, B){
+  const v = V.show[d], db = dayBake(d, v?.alloc, B), i = db.info;
+  const staffNames = (i.done?.staff?.length ? i.done.staff : i.staff).map(esc).join('、');
+  if(!db.rows.length && !i.done) return `<div class="bk-off" data-act="bk-day" data-v="${d}"><span>${fmtDate(d)}　${BK_TYPES[i.type]}${i.cap > 0 ? `（上限 ${i.cap} 盤）` : ''}${staffNames ? '・' + staffNames : ''}</span><span>設定 ›</span></div>`;
+  const src = i.done ? 'done' : i.locked ? 'locked' : v?.src || 'fresh';
+  const badge = { done: '<span class="b ok">✅ 已烤</span>', locked: '<span class="b st">🔒 已鎖定</span>', adopted: '<span class="b">已採用</span>', fresh: '<span class="b amber">建議</span>' }[src];
+  const over = !i.done && db.total > i.cap;
+  const ov = db.rows.length ? ovenPlan(db.rows, B) : null, late = !i.done && ov && ov.end > 480;
+  const pct = i.cap > 0 ? Math.min(100, db.total / i.cap * 100) : 100;
+  return `<div class="bk-day ${i.done ? 'done' : ''} ${over ? 'over' : ''}">
+    <div class="bk-h"><b>${fmtDate(d)}</b><span class="b type">${BK_TYPES[i.type]}</span>${badge}
+      <span class="cap">${i.done ? `實際 <b>${i.done.trays}</b> 盤` : `已排 <b style="color:${over ? 'var(--red)' : 'var(--ink)'}">${db.total}</b> / ${i.cap} 盤`}</span></div>
+    ${staffNames ? `<div class="bk-s">上班：${staffNames}</div>` : ''}
+    ${!i.done ? `<div class="bk-bar"><i class="${over ? 'ov' : ''}" style="width:${pct}%"></i></div>` : ''}
+    ${over ? `<div class="err">超過上限 ${db.total - i.cap} 盤</div>` : ''}
+    ${late ? `<div class="err">烤箱預估 ${hm(ov.end)} 才烤完，超過 16:00</div>` : ''}
+    ${db.rows.map(r => `<div class="bk-r"><span class="n">${esc(pname(r.p))}</span><span class="c">${r.trays} 盤</span><span class="g">約 ${Math.ceil(r.trays / bagTr(r.p, B) * 2) / 2} ${bagName(r.p, B)}</span></div>
+      <div class="bk-s">${[...Object.entries(r.ships).sort().map(([s, u]) => `${md(s)} 出貨 ${u} 顆`), r.store ? `門市備貨 ${r.store} 盤` : '', r.spare ? `整盤多 ${r.spare} 顆` : ''].filter(Boolean).join('・')}</div>`).join('')}
+    ${i.done?.used ? `<div class="bk-s">實際：${Object.entries(i.done.used).map(([p, n]) => `${esc(pname(p))} ${n} 盤`).join('、')}</div>` : ''}
+    ${ov && !i.done ? `<div class="bk-s" style="padding-top:4px">烤箱預估 8:00 開始，${hm(ov.end)} 烤完</div>` : ''}
+    <div class="acts">
+      ${db.rows.length ? `<button class="btn sm" data-act="bk-oven" data-v="${d}">烤箱排程</button><button class="btn sm" data-act="bk-pack" data-v="${d}">包裝清單</button>` : ''}
+      ${i.done ? '' : `<button class="btn sm" data-act="bk-day" data-v="${d}">當天設定</button>
+        <button class="btn sm" data-act="${i.locked ? 'bk-unlock' : 'bk-lock'}" data-v="${d}">${i.locked ? '解鎖' : '鎖定'}</button>
+        <button class="btn pri sm" data-act="bk-done" data-v="${d}">標記已烤</button>`}
+    </div></div>`;
+}
+function viewDough(P, V){
+  const B = P.B, proj = doughProj(V, B);
+  return `<div class="sum">輸入目前冷凍庫的袋數（可以填 0.5）。標記「已烤」時系統會自動扣，開了沒用完的那袋記成 0.5 袋。袋數換算有誤差，以實際為準。</div>
+    ${snowProducts(B).map(p => { const st = Number(B.stock[p.id]) || 0, o = proj[p.id] || { left: st, trays: 0 };
+      return `<div class="card"><div class="pk-head"><b>${esc(pname(p.id))}</b><span>${bagName(p.id, B)}（約 ${bagTr(p.id, B)} 盤）</span></div>
+        <div class="bk-st"><button class="btn sm" data-act="bk-stock" data-id="${p.id}" data-v="-0.5">−</button>
+          <input type="number" step="0.5" min="0" inputmode="decimal" data-bkstock="${p.id}" value="${st}"><span>袋</span>
+          <button class="btn sm" data-act="bk-stock" data-id="${p.id}" data-v="0.5">＋</button></div>
+        <div class="bk-s" style="padding-top:6px">${o.trays ? (o.short ? `<span class="fr">排程要用 ${o.trays} 盤，${fmtDate(o.short)} 會不夠，要先打麵團</span>` : `排程要用 ${o.trays} 盤，用完約剩 ${o.left} 袋`) : '目前排程沒有用到'}</div></div>`; }).join('')}`;
+}
+
+/* ---------- 視窗 ---------- */
+let bdraft = null;
+function openOven(d){
+  const B = bakeCfg(), V = bakeShow(planBake()), db = dayBake(d, V.show[d]?.alloc, B), ov = ovenPlan(db.rows, B);
+  openModal(`${fmtDate(d)} 烤箱排程`, () => !ov ? '<div class="empty">這天沒有要烤的</div>' : `
+    ${ov.ovens.map(o => `<div class="box"><div class="bt">${o.name}（${o.cap} 盤）</div>
+      ${o.rounds.map(r => { const notes = [];
+        if(r.n < o.cap) notes.push(`🔔 只有 ${r.n} 盤，可以補 ${o.cap - r.n} 盤或維持${r.blocked ? '（伯爵、仙草不同爐）' : ''}`);
+        const ts = [...new Set(r.items.map(x => x.f.time))];
+        if(ts.length > 1) notes.push(`${r.items.filter(x => x.f.time < r.time).map(x => pname(x.p)).join('、')} ${Math.min(...ts)} 分鐘先出爐，其餘烤到 ${r.time} 分鐘`);
+        return `<div class="bk-rd"><span class="tm">${hm(r.start)}–${hm(r.end)}</span><span>${r.items.map(x => `${esc(pname(x.p))} ${x.n} 盤`).join('＋')}${notes.length ? `<div class="nt">${notes.map(esc).join('<br>')}</div>` : ''}</span></div>`; }).join('') || '<div class="sum">（這台今天不用開）</div>'}</div>`).join('')}
+    <div class="sum">預估 ${hm(ov.end)} 全部烤完${ov.end > 480 ? '，<b style="color:var(--red)">超過 16:00</b>' : ''}。午休照常放盤；換盤時間沒有算進去。</div>
+    <p class="sum">順序：不用裹糖粉的口味先烤，再烤裹糖粉的（原味 → 包心 → 芝麻 → 鹹蛋 → 莓果、酸奶）。鹹蛋只用六盤烤箱，要烤兩輪以上時，六盤烤箱最多先插一輪其他口味。</p>`,
+    `<button class="btn" data-act="close">關閉</button>`);
+}
+function openPacks(d){
+  const B = bakeCfg(), V = bakeShow(planBake()), alloc = V.show[d]?.alloc || [], pk = dayPacks(d, alloc, V.servedBy), db = dayBake(d, alloc, B);
+  openModal(`${fmtDate(d)} 包裝清單`, () => `
+    <div class="card"><div style="font-size:13.5px;color:var(--muted);margin-bottom:6px">包材總數（這天烤的雪球要裝成）</div>
+      <div class="totals">${pk.tot.map(k => `<span>${esc(packLabel(k.name, k.size, '顆'))} <b>${k.count}</b> 個</span>`).join('') || '—'}</div></div>
+    ${db.rows.map(r => { const ks = [...(pk.byP[r.p]?.values() || [])].sort((a, b) => a.order - b.order || b.size - a.size);
+      return `<div class="card"><div class="pk-head"><b>${esc(pname(r.p))}</b><span>${r.trays} 盤</span></div>
+        ${ks.map(k => `<div class="pk-row"><span>${esc(packLabel(k.name, k.size, '顆'))}</span><span class="c">× ${k.count}</span></div>`).join('')}
+        ${r.store ? `<div class="pk-row"><span>門市備貨</span><span class="c">${r.store} 盤</span></div>` : ''}
+        ${r.spare ? `<div class="pk-row"><span>整盤多出來</span><span class="c">${r.spare} 顆</span></div>` : ''}</div>`; }).join('')}
+    <p class="sum">依出貨日的訂單，把這天烤的量換算成罐和小包。禮盒外盒、小卡請看「包裝」和「外場」頁。</p>`,
+    `<button class="btn" data-act="close">關閉</button>`);
+}
+function openBakeDay(d){
+  const B = bakeCfg(), i = dayInfo(d, B);
+  bdraft = { kind: 'day', d, type: i.type, cap: ['full', 'half', 'ot'].includes(i.type) && (i.cap > 0 || i.type === 'ot') ? String(i.cap || '') : '',
+    staff: [...i.staff], store: Object.entries(i.store).map(([p, n]) => ({ p, n: String(n) })), err: '' };
+  const hist = Object.entries(B.days).filter(([, r]) => r?.done).map(([k, r]) => ({ d: undk(k), r })).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 6);
+  openModal(`${fmtDate(d)} 當天設定`, () => { const x = bdraft;
+    return `<div class="box"><div class="bt">這天要做什麼</div><div class="seg">${Object.entries(BK_TYPES).map(([k, l]) => `<button class="${x.type === k ? 'on' : ''}" data-act="bk-type" data-v="${k}">${l}</button>`).join('')}</div>
+        ${['full', 'half', 'ot'].includes(x.type) ? `<div class="f" style="margin-top:10px"><label>盤數上限${x.type === 'ot' ? ' *' : `（預設 ${x.type === 'full' ? B.capFull : B.capHalf}）`}</label><input type="number" inputmode="numeric" data-bk="cap" value="${esc(x.cap)}"></div>` : ''}</div>
+      <div class="box"><div class="bt">上班的人（只顯示給大家看，不拿來計算）</div><div class="pchips">${S.config.staff.map(n => `<button class="${x.staff.includes(n) ? 'on' : ''}" data-act="bk-staff" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
+      ${hist.length ? `<div class="box"><div class="bt">過去實際烤的盤數（參考）</div>${hist.map(h => { const same = h.r.done.staff?.length && [...h.r.done.staff].sort().join() === [...x.staff].sort().join();
+        return `<div class="set-row"><div class="t1" style="${same ? 'font-weight:700' : ''}">${fmtDate(h.d)} ${BK_TYPES[h.r.type] || ''}・${(h.r.done.staff || []).map(esc).join('、') || '—'}</div><div class="t1">${h.r.done.trays} 盤</div></div>`; }).join('')}
+        <div class="t2" style="font-size:12.5px;color:var(--muted);margin-top:4px">粗體＝跟這次勾選的上班人員一樣</div></div>` : ''}
+      <div class="box"><div class="bt">門市備貨（會算進當天盤數）</div>
+        ${x.store.map((s, j) => `<div class="line"><div class="lr bx"><select data-bk="store.${j}.p">${snowOpts(s.p, B)}</select><input type="number" inputmode="numeric" data-bk="store.${j}.n" value="${esc(s.n)}" placeholder="盤"><button class="x" data-act="bk-store-del" data-v="${j}">×</button></div></div>`).join('')}
+        <button class="btn sm" data-act="bk-store-add">＋ 門市備貨</button></div>
+      ${x.err ? `<div class="err">${esc(x.err)}</div>` : ''}`; },
+    `<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="bk-day-save">儲存</button>`);
+}
+async function saveBakeDay(){
+  const x = bdraft, B = bakeCfg();
+  const def = x.type === 'full' ? B.capFull : x.type === 'half' ? B.capHalf : 0;
+  let cap = null;
+  if(['full', 'half', 'ot'].includes(x.type)){
+    const n = x.cap === '' ? NaN : Number(x.cap);
+    if(isNaN(n) || n < 0){ if(x.type === 'ot'){ x.err = '加班請填盤數上限'; return rerenderModal(); } }
+    else if(n !== def || x.type === 'ot') cap = n;
+  }
+  const store = {}; for(const s of x.store){ const n = Number(s.n); if(s.p && n > 0) store[s.p] = (store[s.p] || 0) + n; }
+  const k = dk(x.d);
+  try{
+    await bakePatch({ [`days.${k}.type`]: x.type, [`days.${k}.cap`]: cap, [`days.${k}.staff`]: x.staff, [`days.${k}.store`]: store });
+    await logAct('bake', x.d, `${fmtDate(x.d)} 烘烤日設定`, x.d, [`${BK_TYPES[x.type]}${cap != null ? ` 上限 ${cap} 盤` : ''}${x.staff.length ? '・' + x.staff.join('、') : ''}${Object.keys(store).length ? '・門市備貨 ' + Object.entries(store).map(([p, n]) => `${pname(p)} ${n} 盤`).join('、') : ''}`]);
+    closeModal(); toast('已儲存');
+  }catch(e){ x.err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
+}
+function openBakeDone(d){
+  const B = bakeCfg(), V = bakeShow(planBake()), db = dayBake(d, V.show[d]?.alloc, B);
+  const used = {}; db.rows.forEach(r => used[r.p] = String(r.trays));
+  bdraft = { kind: 'done', d, used, staff: [...db.info.staff], alloc: V.show[d]?.alloc || [], err: '' };
+  openModal(`${fmtDate(d)} 標記已烤`, () => { const x = bdraft;
+    const tot = Object.values(x.used).reduce((s, n) => s + (Number(n) || 0), 0);
+    return `<div class="box"><div class="bt">實際烤了幾盤（會照這個扣冷凍麵團）</div>
+        ${snowProducts(B).map(p => { const n = Number(x.used[p.id]) || 0, st = Number(B.stock[p.id]) || 0, after = deductBags(st, n, bagTr(p.id, B));
+          return `<div class="set-row"><div><div class="t1">${esc(pname(p.id))}</div><div class="t2">${n ? `麵團 ${st} → ${Math.max(0, after)} ${bagName(p.id, B)}${after < 0 ? '（不夠，請確認庫存）' : ''}` : `庫存 ${st} ${bagName(p.id, B)}`}</div></div>
+            <input type="number" inputmode="numeric" min="0" data-bk="used.${p.id}" value="${esc(x.used[p.id] || '')}" placeholder="0" style="width:70px;padding:6px;border:1px solid var(--line);border-radius:8px;text-align:center"></div>`; }).join('')}
+        <div class="sum">合計 <b>${tot}</b> 盤</div></div>
+      <div class="box"><div class="bt">今天上班的人</div><div class="pchips">${S.config.staff.map(n => `<button class="${x.staff.includes(n) ? 'on' : ''}" data-act="bk-staff" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
+      <p class="sum">按「確認已烤」後：這天會鎖定、扣掉麵團袋數，並記下實際盤數和上班的人，之後設定盤數上限時可以參考。袋數換算有誤差，可以到「冷凍麵團」直接修正。</p>
+      ${x.err ? `<div class="err">${esc(x.err)}</div>` : ''}`; },
+    `<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="bk-done-save">確認已烤</button>`);
+}
+async function saveBakeDone(){
+  const x = bdraft, B = bakeCfg(), k = dk(x.d), now = Date.now();
+  const used = {}; for(const [p, n] of Object.entries(x.used)) if(Number(n) > 0) used[p] = Number(n);
+  const tot = Object.values(used).reduce((s, n) => s + n, 0);
+  if(!tot){ x.err = '請填實際盤數'; return rerenderModal(); }
+  const data = { [`days.${k}.done`]: { trays: tot, used, staff: x.staff, at: now, by: S.me }, [`days.${k}.locked`]: true, [`days.${k}.staff`]: x.staff };
+  if(!dayInfo(x.d, B).locked) data[`days.${k}.alloc`] = allocData(x.alloc);
+  for(const [p, n] of Object.entries(used)) data[`stock.${p}`] = Math.max(0, deductBags(B.stock[p], n, bagTr(p, B)));
+  try{
+    await bakePatch(data);
+    await logAct('bake', x.d, `${fmtDate(x.d)} 已烤`, x.d, [`實際 ${tot} 盤：${Object.entries(used).map(([p, n]) => `${pname(p)} ${n}`).join('、')}`]);
+    closeModal(); toast('已記錄，麵團已扣除');
+  }catch(e){ x.err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
+}
+function openBakeSet(){
+  const B = bakeCfg();
+  bdraft = { kind: 'set', capFull: String(B.capFull), capHalf: String(B.capHalf), tpu: String(B.tpu), bagL: String(B.bagL), bagS: String(B.bagS), ahead: String(B.ahead),
+    fl: Object.fromEntries(snowProducts(B).map(p => { const f = fl(p.id, B); return [p.id, { bag: f.bag, time: String(f.time), only6: !!f.only6, grp: f.grp || '', seq: String(f.seq) }]; })), err: '' };
+  openModal('排程設定', () => { const x = bdraft, num = (k, l) => `<div class="f"><label>${l}</label><input type="number" inputmode="numeric" data-bk="${k}" value="${esc(x[k])}"></div>`;
+    return `<div class="box"><div class="bt">盤數與袋數</div>
+        <div class="two">${num('capFull', '全天烤 預設盤數上限')}${num('capHalf', '半天烤 預設盤數上限')}</div>
+        <div class="two">${num('tpu', '每盤幾顆')}${num('ahead', '最多提前幾天烤')}</div>
+        <div class="two">${num('bagL', '大袋約幾盤')}${num('bagS', '小袋約幾盤')}</div></div>
+      <div class="box"><div class="bt">口味設定</div>
+        <div class="bk-ft hd"><span>口味</span><span>袋子</span><span>烤(分)</span><span>只用六盤</span><span>不同爐組</span><span>順序</span></div>
+        ${Object.entries(x.fl).map(([p, f]) => `<div class="bk-ft"><span>${esc(pname(p))}</span>
+          <select data-bk="fl.${p}.bag"><option value="L" ${f.bag !== 'S' ? 'selected' : ''}>大袋</option><option value="S" ${f.bag === 'S' ? 'selected' : ''}>小袋</option></select>
+          <input type="number" inputmode="numeric" data-bk="fl.${p}.time" value="${esc(f.time)}">
+          <input type="checkbox" data-bk="fl.${p}.only6" ${f.only6 ? 'checked' : ''}>
+          <input type="text" data-bk="fl.${p}.grp" value="${esc(f.grp)}">
+          <input type="number" inputmode="decimal" data-bk="fl.${p}.seq" value="${esc(f.seq)}"></div>`).join('')}
+        <p class="sum">・順序：數字小的先烤。預設是不用裹糖粉的口味在前，再來原味 → 包心 → 芝麻 → 鹹蛋 → 莓果、酸奶。<br>・同一爐混到不同口味時，照最長的時間算，短的先出爐。<br>・「不同爐組」填一樣文字的口味，不會排在同一爐（例如伯爵、仙草）。<br>・新口味請先到「設定 → 品項」新增，系列填「雪球」。</p></div>
+      ${x.err ? `<div class="err">${esc(x.err)}</div>` : ''}`; },
+    `<button class="btn" data-act="close">關閉</button><button class="btn pri" data-act="bk-set-save">儲存</button>`);
+}
+async function saveBakeSet(){
+  const x = bdraft, nums = {};
+  for(const k of ['capFull', 'capHalf', 'tpu', 'bagL', 'bagS', 'ahead']){ const n = Number(x[k]); if(!(n > 0)){ x.err = '數字都要大於 0'; return rerenderModal(); } nums[k] = n; }
+  const flavors = { ...(S.bake?.flavors || {}) };
+  for(const [p, f] of Object.entries(x.fl)){
+    const t = Number(f.time); if(!(t > 0)){ x.err = `${pname(p)} 的烘烤時間要大於 0`; return rerenderModal(); }
+    flavors[p] = { bag: f.bag === 'S' ? 'S' : 'L', time: t, only6: !!f.only6, grp: String(f.grp || '').trim(), seq: Number(f.seq) || 99 };
+  }
+  try{ await bakePatch({ ...nums, flavors }); await logAct('bake', 'settings', '排程設定', '', ['已更新排程設定']); closeModal(); toast('已儲存'); }
+  catch(e){ x.err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
 }
 
 /* ============================================================
@@ -1049,7 +1512,7 @@ function openModal(title, bodyFn, footHtml = ''){
   $('#modal').classList.add('show');
   document.body.style.overflow = 'hidden';
 }
-function closeModal(){ $('#modal').classList.remove('show'); $('#modal').innerHTML = ''; modalRender = null; draft = null; document.body.style.overflow = ''; }
+function closeModal(){ $('#modal').classList.remove('show'); $('#modal').innerHTML = ''; modalRender = null; draft = null; bdraft = null; document.body.style.overflow = ''; }
 const rerenderModal = () => modalRender && modalRender();
 
 /* option builders */
@@ -1168,15 +1631,16 @@ function openFeed(){
     const isNew = g.items.some(a => a.by !== S.me && a.at > ls);
     const ev = g.kind === 'event' ? S.events.find(x => x.id === g.refId) : null;
     const od = g.kind === 'order' ? S.orders.find(x => x.id === g.refId) : null;
-    const color = ev ? evType(ev).color : od ? typeOf(od).color : g.kind === 'import' ? '#8a7d70' : '#c9c2b9';
+    const color = ev ? evType(ev).color : od ? typeOf(od).color : g.kind === 'import' ? '#8a7d70' : g.kind === 'bake' ? '#e8913a' : '#c9c2b9';
     return `<div class="fg ${isNew ? 'new' : ''} ${del ? 'del' : ''}" data-act="feed-open" data-v="${esc(g.kind)}" data-id="${esc(g.refId)}">
       <div class="ft"><span class="bar" style="background:${color}"></span><span class="ttl">${esc(g.title)}</span></div>
-      <div class="fd">${g.kind === 'event' ? '行程' : g.kind === 'import' ? '官網匯入' : '訂單'}${g.date ? '・' + esc(g.date.length > 10 ? g.date : md(g.date)) : ''}${del ? '・已刪除' : ''}</div>
+      <div class="fd">${g.kind === 'event' ? '行程' : g.kind === 'import' ? '官網匯入' : g.kind === 'bake' ? '烘烤排程' : '訂單'}${g.date ? '・' + esc(g.date.length > 10 ? g.date : md(g.date)) : ''}${del ? '・已刪除' : ''}</div>
       ${g.items.map(a => `<div class="fl ${a.by !== S.me && a.at > ls ? 'nw' : ''}"><span class="who">${esc(a.by)}</span><span class="wa">${a.acts.map(esc).join('<br>')}</span><span class="wt">${fmtTime(a.at)}</span></div>`).join('')}
     </div>`; }).join('') : '<div class="empty">最近 60 天沒有動態</div>'}</div>`);
   render();
 }
 async function openFromFeed(kind, id){
+  if(kind === 'bake'){ closeModal(); S.tab = 'bake'; LS.set('hk-tab', 'bake'); window.scrollTo(0, 0); return render(); }
   if(kind === 'order'){
     let o = S.orders.find(x => x.id === id);
     if(!o){ o = await DB.get('orders', id).catch(() => null); if(o?.deleted) o = null; }
@@ -1907,6 +2371,24 @@ document.addEventListener('click', async e => {
     case 'map-save': { if(!sdraft.v) return; const m = S.mappings.find(x => x.id === id); await DB.put('mappings', id, { key: m.key, ...valToMap(sdraft.v) }); closeModal(); return toast('已儲存'); }
     case 'map-del': if(!confirmInline(el, '確定刪除？')) return; await DB.remove('mappings', id); closeModal(); return;
     case 'imp-go': return runImport();
+    /* v1.5 烘烤排程 */
+    case 'bk-sub': S.bakeView = v; return render();
+    case 'bk-set': return openBakeSet();
+    case 'bk-set-save': return saveBakeSet();
+    case 'bk-day': return openBakeDay(v);
+    case 'bk-day-save': return saveBakeDay();
+    case 'bk-type': { const B = bakeCfg(); bdraft.type = v; bdraft.cap = v === 'full' ? String(B.capFull) : v === 'half' ? String(B.capHalf) : ''; return rerenderModal(); }
+    case 'bk-staff': { const i = bdraft.staff.indexOf(v); i < 0 ? bdraft.staff.push(v) : bdraft.staff.splice(i, 1); return rerenderModal(); }
+    case 'bk-store-add': bdraft.store.push({ p: '', n: '' }); return rerenderModal();
+    case 'bk-store-del': bdraft.store.splice(+v, 1); return rerenderModal();
+    case 'bk-oven': return openOven(v);
+    case 'bk-pack': return openPacks(v);
+    case 'bk-lock': return bakeLock(v, true);
+    case 'bk-unlock': if(!confirmInline(el, '再按一次解鎖')) return; return bakeLock(v, false);
+    case 'bk-done': return openBakeDone(v);
+    case 'bk-done-save': return saveBakeDone();
+    case 'bk-adopt': return bakeAdopt();
+    case 'bk-stock': { const n = Math.max(0, (Number(bakeCfg().stock[id]) || 0) + Number(v)); try{ await bakePatch({ [`stock.${id}`]: n }); }catch(err){ toast('儲存失敗：' + (err.code || err.message)); } return; }
   }
 });
 async function deleteOrder(d){
@@ -1936,6 +2418,17 @@ async function onField(e){
     saveRange(); subscribeOrders(); return render();
   }
   if(e.isComposing) return;
+  if(el.dataset.bk != null && bdraft){
+    setPath(bdraft, el.dataset.bk, el.type === 'checkbox' ? el.checked : el.value);
+    if(e.type === 'change' && (bdraft.kind === 'done' || el.tagName === 'SELECT' || el.type === 'checkbox')) rerenderModal();
+    return;
+  }
+  if(el.dataset.bkstock != null){
+    if(e.type !== 'change') return;
+    const n = Math.max(0, Math.round(Number(el.value) * 2) / 2);
+    if(!isNaN(n)) bakePatch({ [`stock.${el.dataset.bkstock}`]: n }).catch(err => toast('儲存失敗：' + (err.code || err.message)));
+    return;
+  }
   if(el.id === 'cq'){ S.custQ = el.value; const pos = el.selectionStart; render(); const n = $('#cq'); n.focus(); n.setSelectionRange(pos, pos); return; }
   if(el.dataset.ck != null && cust){ cust[el.dataset.ck] = el.value; return; }
   if(el.dataset.k === 'phone' && draft && e.type === 'change'){
