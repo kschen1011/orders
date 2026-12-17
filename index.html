@@ -259,6 +259,15 @@ details summary{cursor:pointer;color:var(--brown);font-size:14px}
 .bk-ft input[type=checkbox]{width:20px;height:20px;justify-self:center}
 .bk-st{display:flex;align-items:center;gap:8px}
 .bk-st input{width:72px;text-align:center;padding:6px;border:1px solid var(--line);border-radius:8px;font-size:16px}
+.bx-r{display:grid;grid-template-columns:1fr 40px 118px 48px;gap:6px;align-items:center;padding:7px 0;border-top:1px dashed var(--line);font-size:15px}
+.bx-r.hd{font-size:12px;color:var(--muted);border-top:0;padding-top:0}
+.bx-r.hd span:not(:first-child){text-align:center}
+.bx-r .nm{min-width:0}
+.bx-r .c{text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
+.bx-r .c.need{color:#c26a00}
+.bx-r .sh{display:flex;align-items:center;gap:3px;justify-content:center}
+.bx-r .sh button{width:30px;height:30px;border:1px solid var(--line);background:#fff;border-radius:8px;font-size:16px;padding:0;line-height:1}
+.bx-r .sh input{width:48px;text-align:center;padding:5px 2px;border:1px solid var(--line);border-radius:7px;font-size:15px}
 </style>
 </head>
 <body>
@@ -269,7 +278,7 @@ details summary{cursor:pointer;color:var(--brown);font-size:14px}
 
 <script type="module">
 /* ============================================================
-   半吊子廚房 訂單系統  v1.5（v1.5 新增：烘烤排程）
+   半吊子廚房 訂單系統  v1.6（v1.5 烘烤排程；v1.6 禮盒架上庫存）
    ============================================================ */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCO4o2C3ooVYMnYa9igM-Cs8Jh_Ogxn9Ec",
@@ -424,6 +433,7 @@ async function firebaseDB(){
     async add(col, data){ const r = await F.addDoc(F.collection(db, col), clean(data)); return r.id; },
     async patch(col, id, data){ await F.updateDoc(F.doc(db, col, id), clean(data)); },
     async remove(col, id){ await F.deleteDoc(F.doc(db, col, id)); },
+    async inc(col, id, field, n){ await F.updateDoc(F.doc(db, col, id), { [field]: F.increment(n) }); },
     async whereEq(col, field, val){ const s = await F.getDocs(F.query(F.collection(db, col), F.where(field, '==', val))); return snapList(s); },
     async all(col){ return snapList(await F.getDocs(F.collection(db, col))); },
     async putMany(items){ // [{col,id,data}]
@@ -460,6 +470,7 @@ function demoDB(){
       for(const [k, v] of Object.entries(clean(data))){ const ks = k.split('.'); let o = cur; ks.slice(0, -1).forEach(x => o = (o[x] && typeof o[x] === 'object') ? o[x] : (o[x] = {})); o[ks.at(-1)] = v; }
       save(); emit(col); },
     async remove(col, id){ delete store[col]?.[id]; save(); emit(col); },
+    async inc(col, id, field, n){ const d = (store[col] ||= {})[id] ||= {}; d[field] = (Number(d[field]) || 0) + n; save(); emit(col); },
     async whereEq(col, field, val){ return list(col).filter(d => d[field] === val); },
     async putMany(items){ const cols = new Set(); items.forEach(x => { set(x.col, x.id, x.data); cols.add(x.col); }); save(); cols.forEach(emit); }
   };
@@ -889,14 +900,53 @@ function viewKitchen(){
 }
 
 /* ---------- ② 包裝 ---------- */
+/* v1.6 禮盒：待製作訂單的盒數、架上庫存、還要包幾盒 */
+const isTaken = st => st === 'ready' || st === 'done';
+function takenBoxes(o){
+  const m = {};
+  if(!o || !isTaken(o.status)) return m;
+  for(const l of o.lines || []) if(l.kind === 'box' && l.boxId && S.bm[l.boxId]?.track) m[l.boxId] = (m[l.boxId] || 0) + (Number(l.qty) || 0);
+  return m;
+}
+/* 訂單狀態或內容改變時，自動調整架上庫存（已備妥／已完成＝已從架上拿走） */
+async function applyShelf(before, after, who){
+  for(const id of new Set([...Object.keys(before), ...Object.keys(after)])){
+    const d = (after[id] || 0) - (before[id] || 0); if(!d) continue;
+    try{
+      await DB.inc('boxes', id, 'shelf', -d);
+      await logAct('box', id, S.bm[id]?.name || '禮盒', '', [`架上 ${d > 0 ? '−' : '＋'}${Math.abs(d)} 盒（${who}）`]);
+    }catch(e){ console.warn('shelf', e); toast('架上庫存更新失敗，請手動確認'); }
+  }
+}
+function boxCard(os){
+  const m = new Map();
+  const row = (key, name, b) => { if(!m.has(key)) m.set(key, { key, name, b, qty: 0 }); return m.get(key); };
+  for(const b of S.boxes) if(b.track && b.active !== false) row(b.id, b.name, b);
+  for(const o of os) for(const l of o.lines || []) if(l.kind === 'box'){
+    const b = S.bm[l.boxId];
+    row(b ? b.id : 'n:' + (l.boxName || ''), b?.name || l.boxName || '禮盒', b).qty += Number(l.qty) || 0;
+  }
+  const rows = [...m.values()].sort((a, b) => (b.b?.track ? 1 : 0) - (a.b?.track ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  if(!rows.length) return '';
+  const hasTrack = rows.some(r => r.b?.track);
+  return `<div class="card"><div style="font-size:13.5px;color:var(--muted);margin-bottom:6px">禮盒（待製作的訂單）</div>
+    <div class="bx-r hd"><span>禮盒</span><span>訂單</span><span>架上</span><span>還要包</span></div>
+    ${rows.map(r => { const tr = r.b?.track, sh = Number(r.b?.shelf) || 0, need = tr ? Math.max(0, r.qty - sh) : r.qty;
+      return `<div class="bx-r"><span class="nm">${esc(r.name)}</span><span class="c">${r.qty}</span>
+        ${tr ? `<span class="sh"><button data-act="shelf" data-id="${r.b.id}" data-v="-1">−</button><input type="number" inputmode="numeric" data-shelf="${r.b.id}" value="${sh}" style="${sh < 0 ? 'color:var(--red)' : ''}"><button data-act="shelf" data-id="${r.b.id}" data-v="1">＋</button></span>`
+          : '<span class="sh fm">—</span>'}
+        <span class="c ${need ? 'need' : ''}">${need}</span></div>`; }).join('')}
+    ${hasTrack ? '<div class="t2" style="font-size:12.5px;color:var(--muted);margin-top:6px">訂單按「已備妥」時會自動從架上扣；退回待製作、取消或刪除時會加回去。門市現場賣掉的請手動按 −。</div>' : ''}</div>`;
+}
 function viewPack(){
   const os = todoOrders();
   const agg = aggregate(os);
-  if(!agg.length) return `<div class="sum">${rangeText()}</div><div class="empty">這段期間沒有需要準備的包裝</div>`;
+  if(!agg.length) return `<div class="sum">${rangeText()}</div>${boxCard(os)}<div class="empty">這段期間沒有需要準備的包裝</div>`;
   const tot = new Map();
   agg.forEach(a => a.packs.forEach(k => { const key = k.name + '|' + k.size; const t = tot.get(key) || { ...k, count: 0, unit: a.unit }; t.count += k.count; tot.set(key, t); }));
   const totList = [...tot.values()].sort((a, b) => a.order - b.order || b.size - a.size);
   return `<div class="sum">${rangeText()}　待製作 <b>${os.length}</b> 筆</div>
+    ${boxCard(os)}
     <div class="card"><div style="font-size:13.5px;color:var(--muted);margin-bottom:6px">包裝總數</div>
       <div class="totals">${totList.map(t => `<span>${esc(packLabel(t.name, t.size, t.unit))} <b>${t.count}</b> 個</span>`).join('')}</div></div>
     ${agg.map(a => {
@@ -1023,7 +1073,7 @@ function viewSettings(){
 
   <div class="box"><div class="bt">禮盒組合</div>
     ${boxes.map(b => `<div class="set-row"><div><div class="t1">${esc(b.name)}${b.active === false ? '（停用）' : ''}</div>
-      <div class="t2">${(b.items || []).map(it => `${esc(S.pm[it.productId]?.name || '?')}｜${esc(S.km[it.packId]?.name || '?')}×${it.qty}`).join('、') || '尚未設定內容'}</div></div>
+      <div class="t2">${(b.items || []).map(it => `${esc(S.pm[it.productId]?.name || '?')}｜${esc(S.km[it.packId]?.name || '?')}×${it.qty}`).join('、') || '尚未設定內容'}${b.track ? `・架上 ${Number(b.shelf) || 0} 盒` : ''}</div></div>
       <button class="btn sm" data-act="box-edit" data-id="${b.id}">編輯</button></div>`).join('') || '<div class="t2">尚未建立</div>'}
     <button class="btn block" data-act="box-edit" style="margin-top:8px">＋ 新增禮盒組合</button></div>
 
@@ -1049,7 +1099,7 @@ function viewSettings(){
 
   <div class="box"><div class="bt">這支手機</div>
     <div class="set-row"><div class="t1">目前使用者：${esc(S.me)}</div><button class="btn sm" data-act="who">切換</button></div></div>
-  <p class="sum" style="text-align:center">半吊子 訂單系統 v1.5${DEMO ? '・試用版（資料只存在這台裝置）' : ''}</p>`;
+  <p class="sum" style="text-align:center">半吊子 訂單系統 v1.6${DEMO ? '・試用版（資料只存在這台裝置）' : ''}</p>`;
 }
 function mapTargetText(m){
   if(m.kind === 'box') return '禮盒｜' + (S.bm[m.boxId]?.name || '（已刪除）');
@@ -1631,15 +1681,16 @@ function openFeed(){
     const isNew = g.items.some(a => a.by !== S.me && a.at > ls);
     const ev = g.kind === 'event' ? S.events.find(x => x.id === g.refId) : null;
     const od = g.kind === 'order' ? S.orders.find(x => x.id === g.refId) : null;
-    const color = ev ? evType(ev).color : od ? typeOf(od).color : g.kind === 'import' ? '#8a7d70' : g.kind === 'bake' ? '#e8913a' : '#c9c2b9';
+    const color = ev ? evType(ev).color : od ? typeOf(od).color : g.kind === 'import' ? '#8a7d70' : g.kind === 'bake' ? '#e8913a' : g.kind === 'box' ? '#8e6bbf' : '#c9c2b9';
     return `<div class="fg ${isNew ? 'new' : ''} ${del ? 'del' : ''}" data-act="feed-open" data-v="${esc(g.kind)}" data-id="${esc(g.refId)}">
       <div class="ft"><span class="bar" style="background:${color}"></span><span class="ttl">${esc(g.title)}</span></div>
-      <div class="fd">${g.kind === 'event' ? '行程' : g.kind === 'import' ? '官網匯入' : g.kind === 'bake' ? '烘烤排程' : '訂單'}${g.date ? '・' + esc(g.date.length > 10 ? g.date : md(g.date)) : ''}${del ? '・已刪除' : ''}</div>
+      <div class="fd">${g.kind === 'event' ? '行程' : g.kind === 'import' ? '官網匯入' : g.kind === 'bake' ? '烘烤排程' : g.kind === 'box' ? '禮盒庫存' : '訂單'}${g.date ? '・' + esc(g.date.length > 10 ? g.date : md(g.date)) : ''}${del ? '・已刪除' : ''}</div>
       ${g.items.map(a => `<div class="fl ${a.by !== S.me && a.at > ls ? 'nw' : ''}"><span class="who">${esc(a.by)}</span><span class="wa">${a.acts.map(esc).join('<br>')}</span><span class="wt">${fmtTime(a.at)}</span></div>`).join('')}
     </div>`; }).join('') : '<div class="empty">最近 60 天沒有動態</div>'}</div>`);
   render();
 }
 async function openFromFeed(kind, id){
+  if(kind === 'box'){ closeModal(); S.tab = 'pack'; LS.set('hk-tab', 'pack'); window.scrollTo(0, 0); return render(); }
   if(kind === 'bake'){ closeModal(); S.tab = 'bake'; LS.set('hk-tab', 'bake'); window.scrollTo(0, 0); return render(); }
   if(kind === 'order'){
     let o = S.orders.find(x => x.id === id);
@@ -1921,11 +1972,13 @@ async function saveOrder(){
       await DB.put('orders', d.id, data);
       await logAct('order', d.id, data.name, data.shipDate, changes);
       await upsertCustomer(data, false);
+      await applyShelf(takenBoxes(orig), takenBoxes(data), `${data.name} 訂單修改`);
     }else{
       data.createdBy = S.me; data.createdAt = now; data.log = [{ by: S.me, at: now, act: copyFrom ? `複製自 ${md(copyFrom)}` : '新增' }];
       const nid = await DB.add('orders', data);
       await logAct('order', nid, data.name, data.shipDate, [copyFrom ? `已建立（複製自 ${md(copyFrom)}）` : '已建立']);
       await upsertCustomer(data, true);
+      await applyShelf({}, takenBoxes(data), `${data.name} 新訂單`);
     }
     closeModal(); toast('已儲存');
   }catch(e){ console.error(e); d._err = '儲存失敗：' + (e.code || e.message); rerenderModal(); }
@@ -1941,6 +1994,7 @@ async function changeStatus(id, st, extra = {}){
   try{
     await DB.patch('orders', id, { status: st, ...extra, updatedBy: S.me, updatedAt: now, log: [...(o.log || []), { by: S.me, at: now, act }].slice(-30) });
     await logAct('order', id, o.name, o.shipDate, [`狀態 ${statusText(o)}→${statusText({ ...o, status: st })}${extra.payments ? `（收款：${extra.payMethod}）` : ''}`]);
+    await applyShelf(takenBoxes(o), takenBoxes({ ...o, status: st }), `${o.name} ${statusText({ ...o, status: st })}`);
     toast(act.replace('狀態：', ''));
   }catch(e){ toast('更新失敗：' + (e.code || e.message)); }
 }
@@ -2092,6 +2146,7 @@ function openBox(id){
       <button class="btn sm" data-act="bline-add">＋ 加入品項</button>
       ${tot.length ? `<div class="hint" style="margin-top:8px;font-size:14px">每盒合計：${tot.map(a => `${esc(a.name)} ${a.units}${esc(a.unit)}`).join('、')}</div>` : ''}</div>
       <label class="chk"><input type="checkbox" data-sk="active" ${sdraft.active !== false ? 'checked' : ''}>使用中</label>
+      <label class="chk"><input type="checkbox" data-sk="track" ${sdraft.track ? 'checked' : ''}>記錄架上庫存（已經包好放在架上的盒數，會顯示在「包裝」頁）</label>
       <p class="sum">修改組合內容不會影響已登記的訂單。</p>
       ${sdraft._err ? `<div class="err">${esc(sdraft._err)}</div>` : ''}`;
   }, `${b ? `<button class="btn danger" data-act="box-del" data-id="${id}">刪除</button>` : ''}<button class="btn pri" data-act="box-save" data-id="${id || ''}">儲存</button>`);
@@ -2100,8 +2155,8 @@ async function saveBox(id){
   const d = sdraft;
   const items = d.items.filter(i => i.productId && i.packId && Number(i.qty) > 0).map(i => ({ productId: i.productId, packId: i.packId, qty: Number(i.qty) }));
   if(!d.name.trim() || !items.length){ d._err = '請填名稱並至少加入一個品項'; return rerenderModal(); }
-  const data = { name: d.name.trim(), items, active: d.active !== false };
-  id ? await DB.put('boxes', id, data) : await DB.add('boxes', data);
+  const data = { name: d.name.trim(), items, active: d.active !== false, track: !!d.track };
+  id ? await DB.patch('boxes', id, data) : await DB.add('boxes', { ...data, shelf: 0 }); // 修改時不動架上庫存
   closeModal(); toast('已儲存');
 }
 function mapSelect(attr, cur){
@@ -2371,6 +2426,9 @@ document.addEventListener('click', async e => {
     case 'map-save': { if(!sdraft.v) return; const m = S.mappings.find(x => x.id === id); await DB.put('mappings', id, { key: m.key, ...valToMap(sdraft.v) }); closeModal(); return toast('已儲存'); }
     case 'map-del': if(!confirmInline(el, '確定刪除？')) return; await DB.remove('mappings', id); closeModal(); return;
     case 'imp-go': return runImport();
+    case 'shelf': { const b = S.bm[id]; if(!b) return; const n = Number(v);
+      try{ await DB.inc('boxes', id, 'shelf', n); await logAct('box', id, b.name, '', [`架上 ${n > 0 ? '＋' : '−'}${Math.abs(n)} 盒（手動）`]); }
+      catch(err){ toast('儲存失敗：' + (err.code || err.message)); } return; }
     /* v1.5 烘烤排程 */
     case 'bk-sub': S.bakeView = v; return render();
     case 'bk-set': return openBakeSet();
@@ -2392,12 +2450,14 @@ document.addEventListener('click', async e => {
   }
 });
 async function deleteOrder(d){
+  const before = takenBoxes(S.orders.find(x => x.id === d.id) || d);
   try{
     // 官網訂單留下刪除標記，避免重新匯入時又被加回來
     if(d.cyberId) await DB.put('orders', d.id, { deleted: true, cyberId: d.cyberId, shipDate: d.shipDate, name: d.name, deletedBy: S.me, deletedAt: Date.now() });
     else await DB.remove('orders', d.id);
     for(const id of d.images || []) await DB.remove('images', id).catch(() => {});
     await logAct('order', d.id, d.name, d.shipDate, ['已刪除']);
+    await applyShelf(before, {}, `${d.name} 訂單刪除`);
     toast('已刪除訂單'); return true;
   }catch(err){ toast('刪除失敗：' + (err.code || err.message)); return false; }
 }
@@ -2421,6 +2481,13 @@ async function onField(e){
   if(el.dataset.bk != null && bdraft){
     setPath(bdraft, el.dataset.bk, el.type === 'checkbox' ? el.checked : el.value);
     if(e.type === 'change' && (bdraft.kind === 'done' || el.tagName === 'SELECT' || el.type === 'checkbox')) rerenderModal();
+    return;
+  }
+  if(el.dataset.shelf != null){
+    if(e.type !== 'change') return;
+    const b = S.bm[el.dataset.shelf], n = Math.round(Number(el.value)), old = Number(b?.shelf) || 0;
+    if(!b || el.value === '' || isNaN(n) || n === old) return;
+    DB.patch('boxes', b.id, { shelf: n }).then(() => logAct('box', b.id, b.name, '', [`架上 ${old} → ${n} 盒（手動）`])).catch(err => toast('儲存失敗：' + (err.code || err.message)));
     return;
   }
   if(el.dataset.bkstock != null){
